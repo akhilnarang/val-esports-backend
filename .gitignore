@@ -13,3 +13,5 @@ __pycache__
 db.sqlite3*
 backups/
 .s.PGSQL.*
+# Extensions live in their own repositories; see docs/extensions.md
+/ext/

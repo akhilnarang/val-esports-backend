@@ -10,7 +10,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app import constants, exceptions, i18n
+from app import constants, exceptions, extensions, i18n
 from app.api import deps
 from app.api.v1.api import router
 from app.api.v1.endpoints.internal import router as internal_router
@@ -102,6 +102,10 @@ app.middleware("http")(i18n.localize_response)
 
 
 app.include_router(media_router)
+
+for extension in extensions.loaded():
+    if extension.router is not None:
+        router.include_router(extension.router)
 
 if settings.API_KEYS:
     print("Got API keys", settings.API_KEYS.keys())

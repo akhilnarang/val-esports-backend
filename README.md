@@ -19,6 +19,7 @@ The running server documents every endpoint at `/docs` (Swagger UI), `/redoc`, a
 - [API Reference](docs/api.md): authentication, live match updates, and errors
 - [Architecture](docs/architecture.md): components, data flow, and deployment
 - [Caching](docs/caching.md): Redis caching
+- [Extensions](docs/extensions.md): loading packages kept in other repositories
 - [Background Jobs](docs/cron.md): cron schedules
 - [News Media](docs/news-media.md): news article content and media
 - [Standings](docs/standings.md): VCT standings
@@ -75,6 +76,7 @@ Environment variables (see `app/core/config.py`):
 - `DATABASE_URL`: PostgreSQL database (default `postgresql+asyncpg:///vlrgg`, the local socket as the current user)
 - `INTERNAL_API_KEY`: API key for internal endpoints
 - `TIMEZONE`: Server timezone
+- `EXTENSIONS`: a directory of extension packages to load at startup ([docs/extensions.md](docs/extensions.md)).
 - `RIOT_WEB_API_KEY`: valorantesports.com's frontend API key. Set, it enables every Riot web feature (live discovery, VOD offsets, on-demand brackets); unset, no Riot web call is made and responses are VLR-only. There are no feature flags. Riot rotates the key when the site changes, so plan to replace it (rotation steps in [docs/cron.md](docs/cron.md))
 - `RIOT_API_KEY`: Riot's official esports match API key; set, a cron archives every completed game it lists. Linking those games to VLR maps additionally needs `LLM_API_KEY`; without it the archive still runs and only linking is skipped
 - `LLM_API_KEY`: OpenAI-compatible model key; set, it lets the archive cron link a Riot game to its VLR map, and `LLM_BASE_URL`/`LLM_MODEL` select the endpoint and model. Unset, no model call is made and the archive stores games without links

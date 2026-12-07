@@ -6,6 +6,7 @@ from typing import Any
 from arq import cron
 from arq.worker import create_worker
 
+from app import extensions
 from app.core.config import settings
 from app.services.fcm import close_app
 
@@ -65,10 +66,20 @@ class ArqWorker:
                 cron("app.cron.riot_web.riot_web_schedule_cron", hour=None, minute={1, 11, 21, 31, 41, 51})
             )
             cron_jobs.append(cron("app.cron.riot_web.riot_web_details_cron", hour=None, minute={4, 14, 24, 34, 44, 54}))
+        for extension in extensions.loaded():
+            if extension.cron_jobs is not None:
+                cron_jobs.extend(extension.cron_jobs())
         if settings.ENABLE_LIVE_PUSH:
             # Every minute; the fixed job_id makes arq skip a run while the previous one is still going.
             cron_jobs.append(cron("app.cron.live_push.live_push_cron", second=0, job_id="live_push_cron"))
 
+        if not cron_jobs:
+            # arq refuses an empty worker, e.g. a route-only extension with no core jobs enabled.
+            logger.info("no cron jobs enabled; not starting the arq worker")
+            return
+        names = [job.name for job in cron_jobs]
+        if duplicates := sorted({name for name in names if names.count(name) > 1}):
+            logger.warning("cron jobs share a name, so arq runs only one handler for each: %s", duplicates)
         self.task = asyncio.create_task(self._run(cron_jobs, kwargs))
 
     async def _run(self, cron_jobs: list, kwargs: dict[str, Any]) -> None:

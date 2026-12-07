@@ -803,11 +803,28 @@ async def test_arq_worker_recovers_after_redis_disconnect():
     )
 
     with (
-        patch("app.cron.worker.create_worker", side_effect=[failed_worker, replacement_worker]),
+        patch("app.cron.worker.create_worker", side_effect=[failed_worker, replacement_worker]) as create,
         patch("app.cron.worker._ARQ_RESTART_DELAY", 0),
     ):
-        arq_worker = worker.ArqWorker()
-        await arq_worker.start()
+        # With no job enabled there is nothing to run, and arq would refuse an empty worker.
+        with (
+            patch.multiple(
+                worker.settings,
+                ENABLE_CACHE=False,
+                ENABLE_ID_MAPPING=False,
+                ENABLE_LIVE_PUSH=False,
+                RIOT_API_KEY=None,
+                RIOT_WEB_API_KEY=None,
+            ),
+            patch.object(worker.extensions, "loaded", return_value=()),
+        ):
+            idle = worker.ArqWorker()
+            await idle.start()
+        assert idle.task is None and create.call_count == 0
+
+        with patch.object(worker.settings, "RIOT_API_KEY", "test-key"):
+            arq_worker = worker.ArqWorker()
+            await arq_worker.start()
         await asyncio.wait_for(replacement_started.wait(), timeout=1)
         await arq_worker.stop()
 

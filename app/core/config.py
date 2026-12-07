@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Annotated, Self
 
 from pydantic import field_validator, model_validator
@@ -64,6 +65,9 @@ class Settings(BaseSettings):
     # call is made and every capability is VLR-only.
     RIOT_WEB_API_KEY: str | None = None
 
+    # A directory of extension packages, loaded at startup; see docs/extensions.md.
+    EXTENSIONS: Path | None = None
+
     LLM_API_KEY: str | None = None
     LLM_BASE_URL: str | None = None
     LLM_MODEL: str = "gpt-5.4"
@@ -82,6 +86,16 @@ class Settings(BaseSettings):
     SUMMARY_TIMEOUT_SECONDS: float = 45.0
 
     model_config = SettingsConfigDict(env_file=".env")
+
+    @field_validator("EXTENSIONS", mode="before")
+    @classmethod
+    def parse_extensions(cls, value: object) -> object:
+        """Read an empty ``EXTENSIONS`` as unset, never as the current directory.
+
+        :param value: The environment value.
+        :return: None for an empty value, otherwise the value.
+        """
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("USER_AGENTS", mode="before")
     @classmethod
@@ -123,8 +137,14 @@ class Settings(BaseSettings):
 
     @property
     def needs_worker(self) -> bool:
-        """Return whether an enabled feature needs the arq worker."""
-        return self.ENABLE_CACHE or self.ENABLE_LIVE_PUSH or bool(self.RIOT_API_KEY) or bool(self.RIOT_WEB_API_KEY)
+        """Return whether an enabled feature, or an extension's cron jobs, needs the arq worker."""
+        return (
+            self.ENABLE_CACHE
+            or self.ENABLE_LIVE_PUSH
+            or bool(self.RIOT_API_KEY)
+            or bool(self.RIOT_WEB_API_KEY)
+            or self.EXTENSIONS is not None
+        )
 
     @property
     def needs_redis(self) -> bool:
