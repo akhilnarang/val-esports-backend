@@ -44,7 +44,7 @@ exclude-newer = "3 days"
 
 [tool.ruff]
 line-length = 120
-exclude = ["__init__.py"]
+exclude = ["__init__.py", "ext"]  # ext/ holds extensions kept in their own repositories
 
 [tool.pytest.ini_options]
 pythonpath = "."
