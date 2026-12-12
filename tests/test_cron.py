@@ -4,10 +4,11 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import DEFAULT, AsyncMock, patch
+from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from firebase_admin import App
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -117,14 +118,22 @@ def test_video_score_targets_its_original_game_number():
     paused = push.project_state("123", detail, video)
     assert paused is not None and paused.pause is not None
     assert paused.pause.model_dump(mode="json") == {"kind": "tech_pause", "reason": "GEAR"}
-    assert paused.semantic() != push.project_state("123", detail).semantic()
+    unpaused = push.project_state("123", detail)
+    assert unpaused is not None
+    assert paused.semantic() != unpaused.semantic()
+
+    def pause():
+        state = push.project_state("123", detail, video)
+        assert state is not None
+        return state.pause
+
     video.map_number = 3
-    assert push.project_state("123", detail, video).pause is None
+    assert pause() is None
     video.map_number = 5
-    assert push.project_state("123", detail, video).pause is not None
+    assert pause() is not None
     video.map_number = 4
     video.observed_at = int(time.time()) - constants.VIDEO_STALE_SECONDS - 1
-    assert push.project_state("123", detail, video).pause is None
+    assert pause() is None
 
 
 def test_finished_maps_floor_the_series_score_and_drop_unplayed_rounds():
@@ -879,7 +888,7 @@ async def test_publish_direct_batches_past_the_firebase_limit(monkeypatch):
     tokens = [f"fcm-token:{index}" for index in range(501)]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        message_ids = await fcm.publish_direct(object(), tokens, state)
+        message_ids = await fcm.publish_direct(Mock(spec=App), tokens, state)
 
     assert batches == [500, 1]
     assert len(message_ids) == 501
@@ -912,9 +921,9 @@ async def test_direct_delivery_failures_propagate_to_the_delivered_guard(monkeyp
     monkeypatch.setattr(fcm.push, "clear_rejected_token", clear_token)
     monkeypatch.setattr(fcm.messaging, "send_each_async", force)
     with pytest.raises(fcm.FCMError):
-        await fcm.publish_direct(object(), ["tok:1"], state)
+        await fcm.publish_direct(Mock(spec=App), ["tok:1"], state)
 
-    assert await live_push._send_fcm(["tok:1"], object(), state) is False
+    assert await live_push._send_fcm(["tok:1"], Mock(spec=App), state) is False
 
     async def unregistered(*, messages, dry_run, app):
         return messaging.BatchResponse(
@@ -922,7 +931,7 @@ async def test_direct_delivery_failures_propagate_to_the_delivered_guard(monkeyp
         )
 
     monkeypatch.setattr(fcm.messaging, "send_each_async", unregistered)
-    assert await live_push._send_fcm(["tok:2"], object(), state) is True
+    assert await live_push._send_fcm(["tok:2"], Mock(spec=App), state) is True
     assert cleared == ["tok:2"]
 
 
@@ -1703,16 +1712,16 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
             "roundResults": [],
         },
     }
-    pages = {"recent-matches/by-queue/tournamentmode": {"matchIds": list(games)}}
+    pages: dict[str, object] = {"recent-matches/by-queue/tournamentmode": {"matchIds": list(games)}}
     pages |= {f"matches/{riot_id}": data for riot_id, data in games.items()}
 
     requested = []
 
     async def get(url, *_args, **_kwargs):
         requested.append(url)
-        if isinstance(pages[url], int):
-            return httpx2.Response(pages[url], request=httpx2.Request("GET", url))
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: pages[url])
+        if isinstance(page := pages[url], int):
+            return httpx2.Response(page, request=httpx2.Request("GET", url))
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: page)
 
     verdicts = {
         1: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
@@ -1747,6 +1756,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
     # Every completed game with round results is archived, linked or not; the empty payload waits for rounds.
     assert set(by_id) == set(games) - {"empty"}
     assert (by_id["linked"].vlr_match_id, by_id["linked"].map_number) == ("123", 1)
+    assert by_id["linked"].link is not None
     assert by_id["linked"].data == games["linked"] and by_id["linked"].link["confidence"] == 0.99
     assert by_id["linked"].data["roundResults"] == games["linked"]["roundResults"]
     assert (by_id["still-live"].vlr_match_id, by_id["still-live"].map_number) == ("123", 4)
@@ -1964,6 +1974,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
     fixture = Path(__file__).parent / "fixtures" / "riot_web" / "live_gc_championship_2026.json"
     payload = json.loads(fixture.read_text())
     event = ScheduleEvent.model_validate(ScheduleEnvelope.model_validate(payload).data.schedule.events[0])
+    assert event.match is not None
     assert (event.match.id, [team.name for team in event.match.teams]) == (
         "117200188349540112",
         ["Gentle Mates", "Team Liquid VISA"],
@@ -1980,7 +1991,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
     candidate = RiotCandidate(
         event.match.id,
         event.start_time,
-        tuple(team.name for team in event.match.teams),
+        (event.match.teams[0].name, event.match.teams[1].name),
         event.league.name,
     )
     links = link([candidate], [listed], set())

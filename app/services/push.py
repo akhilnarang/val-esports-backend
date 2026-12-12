@@ -177,7 +177,13 @@ def _pause(video: VideoScore | None, current: PushCurrentMap | None) -> PushPaus
     :param current: Currently displayed map, or None.
     :return: Active pause payload, or None.
     """
-    if video is None or video.pause is None or current is None or current.number > video.map_number:
+    if (
+        video is None
+        or video.pause is None
+        or current is None
+        or current.number is None
+        or current.number > video.map_number
+    ):
         return None
     if time.time() - video.observed_at > VIDEO_STALE_SECONDS:
         return None

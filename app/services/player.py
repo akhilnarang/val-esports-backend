@@ -39,15 +39,15 @@ async def get_player_data(id: str, match_pages: int = 1) -> schemas.Player:
             raise ScrapingError(url=str(response.url), upstream_status=response.status_code)
 
     soup = BeautifulSoup(response.content, "lxml")
-    player_info = soup.find("div", class_="player-header")
-    player_summary_container_1 = soup.find("div", class_="player-summary-container-1")
-    player_summary_container_2 = soup.find("div", class_="player-summary-container-2")
+    player_info = utils.as_tag(soup.find("div", class_="player-header"))
+    player_summary_container_1 = utils.as_tag(soup.find("div", class_="player-summary-container-1"))
+    player_summary_container_2 = utils.as_tag(soup.find("div", class_="player-summary-container-2"))
 
     player_data = {
-        "alias": player_info.find("h1").get_text().strip(),
-        "name": player_info.find("h2").get_text().strip(),
-        "img": get_image_url(player_info.find("img")["src"]),
-        "country": player_info.find("div", class_="ge-text-light").get_text().strip(),
+        "alias": utils.as_tag(player_info.find("h1")).get_text().strip(),
+        "name": utils.as_tag(player_info.find("h2")).get_text().strip(),
+        "img": get_image_url(utils.as_tag(player_info.find("img"))["src"]),
+        "country": utils.as_tag(player_info.find("div", class_="ge-text-light")).get_text().strip(),
         "agents": [parse_agent_data(agent.find_all("td")) for agent in agent_data.find_all("tr") if agent]
         if (agent_data := soup.find("tbody"))
         else [],
@@ -57,31 +57,33 @@ async def get_player_data(id: str, match_pages: int = 1) -> schemas.Player:
     for header in player_summary_container_2.find_all("h2"):
         if header.get_text().strip().lower() == "event placements":
             player_data["total_winnings"] = (
-                header.find_next("div").find("div").find("span").get_text()[1:].replace(",", "")
+                utils.as_tag(utils.as_tag(utils.as_tag(header.find_next("div")).find("div")).find("span"))
+                .get_text()[1:]
+                .replace(",", "")
             )
             break
 
     for header in player_summary_container_1.find_all("h2"):
         match header.get_text().strip().lower():
             case "current teams":
-                current_team = header.find_next(name="div").find("a")
+                current_team = utils.as_tag(utils.as_tag(header.find_next(name="div")).find("a"))
                 player_data["current_team"] = {
-                    "id": current_team["href"].split("/")[-2],
-                    "name": current_team.find_all("div")[1].find("div").get_text().strip(),
-                    "img": get_image_url(current_team.find("img")["src"]),
+                    "id": utils.attr(current_team, "href").split("/")[-2],
+                    "name": utils.as_tag(current_team.find_all("div")[1].find("div")).get_text().strip(),
+                    "img": get_image_url(utils.as_tag(current_team.find("img"))["src"]),
                 }
             case "past teams":
                 player_data["past_teams"] = [
                     {
-                        "id": current_team["href"].split("/")[-2],
-                        "name": current_team.find_all("div")[1].find("div").get_text().strip(),
-                        "img": get_image_url(current_team.find("img")["src"]),
+                        "id": utils.attr(current_team, "href").split("/")[-2],
+                        "name": utils.as_tag(current_team.find_all("div")[1].find("div")).get_text().strip(),
+                        "img": get_image_url(utils.as_tag(current_team.find("img"))["src"]),
                     }
-                    for current_team in header.find_next(name="div").find_all("a")
+                    for current_team in utils.as_tag(header.find_next(name="div")).find_all("a")
                 ]
 
     for link in player_info.find_all("a"):
-        href = link["href"]
+        href = utils.attr(link, "href")
         # The twitter link's text is the handle VLR displays; the href is a
         # redirect, so the text is what gets stored, normalized to a profile URL.
         if is_twitter_url(href):
@@ -265,7 +267,11 @@ def parse_player_match(match_data: Tag) -> dict:
     """
     event, *stage = [
         f
-        for f in match_data.find("div", class_="m-item-event text-of").get_text().strip().replace("\t", "").split("\n")
+        for f in utils.as_tag(match_data.find("div", class_="m-item-event text-of"))
+        .get_text()
+        .strip()
+        .replace("\t", "")
+        .split("\n")
         if f
     ]
     teams = match_data.find_all("div", class_="m-item-team")
@@ -273,8 +279,8 @@ def parse_player_match(match_data: Tag) -> dict:
         "id": utils.get_href(match_data["href"]).split("/")[1],
         "event": event,
         "stage": "".join(stage),
-        "team": utils.clean_string(teams[0].find("span", class_="m-item-team-name").get_text()),
-        "opponent": utils.clean_string(teams[1].find("span", class_="m-item-team-name").get_text())
+        "team": utils.clean_string(utils.as_tag(teams[0].find("span", class_="m-item-team-name")).get_text()),
+        "opponent": utils.clean_string(utils.as_tag(teams[1].find("span", class_="m-item-team-name")).get_text())
         if len(teams) > 1
         else "",
     }
@@ -290,6 +296,6 @@ def parse_player_match(match_data: Tag) -> dict:
         response["opponent_roster_core"] = utils.clean_string(opp_core.get_text())
 
     response["date"] = utils.fix_datetime_tz(
-        dateutil.parser.parse(match_data.find("div", class_="m-item-date").get_text(), ignoretz=True)
+        dateutil.parser.parse(utils.as_tag(match_data.find("div", class_="m-item-date")).get_text(), ignoretz=True)
     )
     return response

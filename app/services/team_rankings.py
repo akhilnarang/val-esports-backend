@@ -527,7 +527,12 @@ async def rank_teams(session: AsyncSession, query: schemas.RankingQuery) -> sche
         and (query.include_inactive or _is_active(row.elo, as_of))
     ]
     overall_ranks = _competition_ranks(eligible, query.sort)
-    selected = _filter_rows(eligible, circuit_sets, query.circuit, query.region)
+    selected = _filter_rows(
+        eligible,
+        circuit_sets,
+        None if query.circuit == "all" else query.circuit,
+        None if query.region == "all" else query.region,
+    )
     ranks = _competition_ranks(selected, query.sort)
     page = selected[query.offset : query.offset + query.limit]
     items = []

@@ -24,9 +24,9 @@ async def ranking_list() -> list[schemas.Ranking]:
     soup = BeautifulSoup(response.content, "lxml")
 
     region_paths = [
-        region["href"]
-        for region in soup.find_all("a", class_="zx-tab", href=lambda href: href and href.startswith("/rankings/"))
-        if not region["href"].endswith("/gc")
+        path
+        for region in soup.find_all("a", class_="zx-tab")
+        if isinstance(path := region.get("href"), str) and path.startswith("/rankings/") and not path.endswith("/gc")
     ]
 
     if not region_paths:
@@ -70,12 +70,14 @@ def _parse_ranking_page(path: str, content: bytes) -> schemas.Ranking:
         region=region_name,
         teams=[
             schemas.TeamRanking(
-                name=team.find("img")["alt"].strip(),
-                id=team.find("a")["href"].split("/")[2],
-                logo=utils.get_image_url(team.find("img")["src"]),  # type: ignore
-                rank=int(utils.clean_number_string(team.find("div", class_="rank-item-rank").get_text())),
-                points=int(utils.clean_number_string(team.find("div", class_="rank-item-rating").get_text())),
-                country=utils.clean_string(team.find("div", class_="rank-item-team-country").get_text()),
+                name=utils.attr(utils.as_tag(team.find("img")), "alt").strip(),
+                id=utils.attr(utils.as_tag(team.find("a")), "href").split("/")[2],
+                logo=utils.get_image_url(utils.as_tag(team.find("img"))["src"]),
+                rank=int(utils.clean_number_string(utils.as_tag(team.find("div", class_="rank-item-rank")).get_text())),
+                points=int(
+                    utils.clean_number_string(utils.as_tag(team.find("div", class_="rank-item-rating")).get_text())
+                ),
+                country=utils.clean_string(utils.as_tag(team.find("div", class_="rank-item-team-country")).get_text()),
             )
             for team in soup.find_all("div", class_="rank-item wf-card fc-flex")[:25]
         ],

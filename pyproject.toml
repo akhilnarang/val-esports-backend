@@ -29,6 +29,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pillow>=13.0.0",
     "pre-commit",
     "pytest",
     "pytest-asyncio",
