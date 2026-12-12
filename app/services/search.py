@@ -41,18 +41,18 @@ def parse_result(result_data: Tag) -> schemas.SearchResult:
     :return: The data parsed
     """
     # data-acp is the type letter and id, e.g. t2; series links can be bare slugs such as /vct.
-    kind, result_id = result_data["data-acp"][0], result_data["data-acp"][1:]
-    if not (category := SEARCH_CATEGORIES.get(kind)):
-        raise ScrapingError(f"Unknown search result category: {result_data['data-acp']}", url=result_data["href"])
+    acp = utils.attr(result_data, "data-acp")
+    if not (category := SEARCH_CATEGORIES.get(acp[0])):
+        raise ScrapingError(f"Unknown search result category: {acp}", url=utils.attr(result_data, "href"))
 
     if description := result_data.find("span", class_="sr-sub"):
         description = utils.clean_string(description.text.strip())
 
     return schemas.SearchResult.model_validate(
         {
-            "id": result_id,
-            "img": utils.get_image_url(result_data.find("img")["src"]),
-            "name": utils.clean_string(result_data.find("span", class_="sr-name").text.strip()),
+            "id": acp[1:],
+            "img": utils.get_image_url(utils.as_tag(result_data.find("img"))["src"]),
+            "name": utils.clean_string(utils.as_tag(result_data.find("span", class_="sr-name")).text.strip()),
             "category": category,
             "description": description,
         }

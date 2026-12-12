@@ -3,6 +3,8 @@ from datetime import datetime
 from urllib.parse import urljoin, urlparse, urlsplit
 from zoneinfo import ZoneInfo
 
+from bs4 import PageElement, Tag
+
 from app import constants
 from app.constants import PREFIX
 from app.core.config import settings
@@ -207,6 +209,33 @@ def simplify_name(name: str) -> str:
     :return: The key
     """
     return name.lower().replace(" ", "_")
+
+
+def as_tag(value: PageElement | None) -> Tag:
+    """Narrow a BeautifulSoup lookup to the element VLR's page must have.
+
+    A missing element is a parser break, not VLR failing to serve the page, so this never raises
+    ScrapingError: callers such as the live-push cron count only that one as VLR's own failure.
+
+    :param value: What ``find``, ``select_one`` or a navigation attribute returned.
+    :return: The element.
+    :raises TypeError: When the lookup found no element.
+    """
+    if not isinstance(value, Tag):
+        raise TypeError(f"VLR page lacks an expected element; found {type(value).__name__}")
+    return value
+
+
+def attr(tag: Tag, name: str) -> str:
+    """Read an attribute as one string, joining a multi-valued one such as ``class`` with spaces.
+
+    :param tag: The element.
+    :param name: The attribute.
+    :return: Its value.
+    :raises KeyError: When the element has no such attribute.
+    """
+    value = tag[name]
+    return " ".join(value) if isinstance(value, list) else value
 
 
 def get_href(value: str | list[str]) -> str:

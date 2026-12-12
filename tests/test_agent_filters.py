@@ -12,15 +12,15 @@ MATCH: MatchRow = {
 
 def test_match_filters_return_the_requested_slice():
     matches: list[MatchRow] = [
-        {**MATCH, "opponent": "LOUD"},
-        {**MATCH, "event": "VCT 26: AMER"},
-        {**MATCH, "stage": "Group Stage ⋅W1"},
-        {**MATCH, "date": "2025-12-31T17:00:00+00:00"},
-        {**MATCH, "date": "2027-01-01T17:00:00+00:00"},
-        {**MATCH, "roster_core": "#OLD"},
-        {**MATCH, "opponent_roster_core": "#Z5K"},
+        MATCH | {"opponent": "LOUD"},
+        MATCH | {"event": "VCT 26: AMER"},
+        MATCH | {"stage": "Group Stage ⋅W1"},
+        MATCH | {"date": "2025-12-31T17:00:00+00:00"},
+        MATCH | {"date": "2027-01-01T17:00:00+00:00"},
+        MATCH | {"roster_core": "#OLD"},
+        MATCH | {"opponent_roster_core": "#Z5K"},
         MATCH,
-        dict(MATCH),
+        MATCH.copy(),
     ]
     result = filter_matches(
         matches,
@@ -38,7 +38,7 @@ def test_match_filters_return_the_requested_slice():
 
 
 def test_large_tool_results_require_narrowing():
-    rows: list[MatchRow] = [dict(MATCH) for _ in range(MAX_TOOL_RESULT_ROWS + 1)]
+    rows: list[MatchRow] = [MATCH.copy() for _ in range(MAX_TOOL_RESULT_ROWS + 1)]
 
     result = guard_rows(rows, ["opponent", "stage"])
 

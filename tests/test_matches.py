@@ -97,6 +97,7 @@ async def test_match_details_follow_the_public_response_contract(http_response):
 async def test_round_winners_require_a_consecutive_single_round_score_change(timeline, winners, http_response):
     soup = BeautifulSoup((FIXTURE_DIR / "match_12345.html").read_bytes(), "lxml")
     row = soup.select_one('.vm-stats-game[data-game-id="283202"] .vlr-rounds-row')
+    assert row is not None
     for column in row.select(".vlr-rounds-row-col:not(.mod-teams)"):
         column.decompose()
     for number, score in timeline:
@@ -400,7 +401,9 @@ def test_live_update_api_stores_token_and_favorites(monkeypatch, make_database):
 
         async def live_updates_setting():
             async with sessions() as session:
-                return (await session.get(Client, "11111111-1111-4111-8111-111111111111")).live_updates
+                stored = await session.get(Client, "11111111-1111-4111-8111-111111111111")
+                assert stored is not None
+                return stored.live_updates
 
         assert asyncio.run(live_updates_setting()) is None
         assert (
@@ -756,6 +759,7 @@ async def test_match_vods_start_each_vlr_map_at_its_riot_offset(monkeypatch, mak
 
     async with sessions() as session:
         row = await session.scalar(select(RiotWebMatch).where(RiotWebMatch.riot_id == "115576361461208325"))
+        assert row is not None
         stored = StoredDetails.model_validate(row.details)
         tournament_id, fetched_at = row.tournament_id, row.details_fetched_at
     assert (tournament_id, fetched_at is not None) == ("115576361459045501", True)

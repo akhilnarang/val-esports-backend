@@ -9,7 +9,7 @@ from app import constants, schemas
 from app.core.connections import get_http_client
 from app.exceptions import ScrapingError
 from app.services.news_content import parse_article_blocks, project_legacy_fields
-from app.utils import fix_datetime_tz
+from app.utils import as_tag, fix_datetime_tz
 
 # VLR returns 30 news cards per page. When fetching "all" pages we request them in
 # batches of this size and stop as soon as a page yields no cards.
@@ -121,7 +121,7 @@ async def news_list(pages: int = 1) -> list[schemas.NewsItem]:
 
 
 def parse_news(data: Tag) -> schemas.NewsItem:
-    title, description, metadata = [item.get_text().strip() for item in data.find("div").find_all("div")]
+    title, description, metadata = [item.get_text().strip() for item in as_tag(data.find("div")).find_all("div")]
     metadata = metadata.split("•")
     return schemas.NewsItem(
         url=f"{constants.PREFIX}{data['href']}",

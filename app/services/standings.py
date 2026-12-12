@@ -24,20 +24,18 @@ async def standings_list(year: int) -> schemas.Standings:
 
     circuits = []
     for group in soup.find_all("div", class_="eg-standing-group"):
-        region = group.find("div", class_="wf-label").get_text().strip()
-        table = group.find("table")
+        region = utils.as_tag(group.find("div", class_="wf-label")).get_text().strip()
+        table = utils.as_tag(group.find("table"))
         teams = []
         rank = 1
         for row in table.find_all("tr")[1:]:  # Skip header
             team_td = row.find("td", class_="eg-standing-group-team")
             if team_td:
-                a = team_td.find("a")
-                href = a["href"]
-                id = int(href.split("/")[2])
-                img = a.find("img")
-                logo = HttpUrl(utils.get_image_url(img["src"]))
-                name_div = a.find("div", class_="text-of")
-                name = name_div.find("div", recursive=False).get_text().strip()
+                a = utils.as_tag(team_td.find("a"))
+                id = int(utils.get_href(a["href"]).split("/")[2])
+                logo = HttpUrl(utils.get_image_url(utils.as_tag(a.find("img"))["src"]))
+                name_div = utils.as_tag(a.find("div", class_="text-of"))
+                name = utils.as_tag(name_div.find("div", recursive=False)).get_text().strip()
                 country = name_div.find_all("div")[1].get_text().strip()
                 points_td = row.find_all("td")[1]
                 points = int(points_td.get_text().strip().split()[0])

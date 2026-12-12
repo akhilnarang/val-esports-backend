@@ -16,7 +16,7 @@ from app import cache, constants, schemas
 from app.core.config import settings
 from app.core.connections import get_http_client
 from app.exceptions import BadRequestError, ScrapingError
-from app.utils import clean_number_string, clean_string, get_class, get_href, get_image_url, simplify_name
+from app.utils import as_tag, clean_number_string, clean_string, get_class, get_href, get_image_url, simplify_name
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ class ParsedEventData(TypedDict):
     matches: NotRequired[list]
 
 
-async def get_events(cache_client: Redis, pages: int = 1) -> list[schemas.Event]:
+async def get_events(cache_client: Redis | None, pages: int = 1) -> list[schemas.Event]:
     """
     Fetch a list of events from VLR, and return the parsed response
 
@@ -73,7 +73,7 @@ def events_url(page: int) -> str:
     return f"{constants.EVENTS_URL}&page={page}"
 
 
-async def parse_events_page(content: bytes, cache_client: Redis) -> list[schemas.Event]:
+async def parse_events_page(content: bytes, cache_client: Redis | None) -> list[schemas.Event]:
     """Parse all event cards from a single page of HTML."""
     soup = BeautifulSoup(content, "lxml")
     return list(
@@ -91,7 +91,7 @@ async def parse_events_page(content: bytes, cache_client: Redis) -> list[schemas
 
 
 async def fetch_additional_events(
-    client, cache_client: Redis, pages: int, seen: set[str] | None = None
+    client, cache_client: Redis | None, pages: int, seen: set[str] | None = None
 ) -> list[schemas.Event]:
     """
     Fetch events beyond page 1, preserving order (page 2, then 3, ...).
@@ -161,7 +161,7 @@ async def fetch_additional_events(
     return event_list
 
 
-async def convert_to_list(events: Tag, client: Redis) -> list[schemas.Event]:
+async def convert_to_list(events: Tag, client: Redis | None) -> list[schemas.Event]:
     """
     Parse a list of events
 
@@ -172,7 +172,7 @@ async def convert_to_list(events: Tag, client: Redis) -> list[schemas.Event]:
     return list(await asyncio.gather(*[parse_event(event, client) for event in events.find_all("a", class_="wf-card")]))
 
 
-async def parse_event(event: Tag, client: Redis) -> schemas.Event:
+async def parse_event(event: Tag, client: Redis | None) -> schemas.Event:
     """
     Parse an event
 
@@ -181,19 +181,19 @@ async def parse_event(event: Tag, client: Redis) -> schemas.Event:
     :return: The event parsed
     """
     event_id = get_href(event["href"]).split("/")[2]
-    title = clean_string(event.find("div", class_="event-item-title").get_text())
-    raw_status = clean_string(event.find("span", class_="event-item-desc-item-status").get_text()).lower()
+    title = clean_string(as_tag(event.find("div", class_="event-item-title")).get_text())
+    raw_status = clean_string(as_tag(event.find("span", class_="event-item-desc-item-status")).get_text()).lower()
     try:
         status = constants.EventStatus(raw_status)
     except ValueError:
         logger.warning("Unknown VLR event status %r for event_id=%s; falling back to UNKNOWN", raw_status, event_id)
         status = constants.EventStatus.UNKNOWN
-    prize = event.find("div", class_="mod-prize").get_text().strip().replace("\t", "").split("\n")[0]
-    dates = event.find("div", class_="mod-dates").get_text().strip().replace("\t", "").split("\n")[0]
-    location = get_class(event.find("div", class_="mod-location").find("i", class_="flag").get("class"), 1).replace(
-        "mod-", ""
-    )
-    img = HttpUrl(get_image_url(event.find("div", class_="event-item-thumb").find("img")["src"]))
+    prize = as_tag(event.find("div", class_="mod-prize")).get_text().strip().replace("\t", "").split("\n")[0]
+    dates = as_tag(event.find("div", class_="mod-dates")).get_text().strip().replace("\t", "").split("\n")[0]
+    location = get_class(
+        as_tag(as_tag(event.find("div", class_="mod-location")).find("i", class_="flag")).get("class"), 1
+    ).replace("mod-", "")
+    img = HttpUrl(get_image_url(as_tag(as_tag(event.find("div", class_="event-item-thumb")).find("img"))["src"]))
     parsed_event = schemas.Event(
         id=event_id,
         title=title,
@@ -298,14 +298,14 @@ async def parse_events_data(id: str, cache_client: Redis | None = None) -> Parse
     if not location_text and (flag := location_value.find("i", class_="flag")):
         location_text = get_class(flag.get("class"), 1).replace("mod-", "")
     event["location"] = location_text
-    event["img"] = get_image_url(header.find("div", class_="event-header-thumb").find("img")["src"])
+    event["img"] = get_image_url(as_tag(as_tag(header.find("div", class_="event-header-thumb")).find("img"))["src"])
 
     event["prizes"] = parse_prizes(soup)
 
     if teams_container := soup.find_all("div", class_="event-teams-container"):
         event["teams"] = parse_team_data(teams_container[0])
 
-    match_data = soup.find("div", class_="event-sidebar-matches").find_all("h2", class_="wf-label mod-large")
+    match_data = as_tag(soup.find("div", class_="event-sidebar-matches")).find_all("h2", class_="wf-label mod-large")
 
     match len(match_data):
         case 2:
@@ -331,7 +331,7 @@ async def parse_events_data(id: str, cache_client: Redis | None = None) -> Parse
             responses = await asyncio.gather(*(client.get(url) for _, url in stage_pages), return_exceptions=True)
         for (stage, url), stage_response in zip(stage_pages, responses, strict=True):
             # A dead stage link loses only that stage's standings, not the whole event.
-            if isinstance(stage_response, Exception) or stage_response.status_code != http.HTTPStatus.OK:
+            if isinstance(stage_response, BaseException) or stage_response.status_code != http.HTTPStatus.OK:
                 logger.warning("Skipping standings of event stage %s: %r", url, stage_response)
                 continue
             stage_soup = BeautifulSoup(stage_response.content, "lxml")
@@ -383,7 +383,9 @@ def parse_prizes(soup: BeautifulSoup) -> list[dict[str, str | dict[str, str]]]:
         return prizes_grid_parser(prize_grid)
 
     if prizes_table := (
-        prize_container if prize_container.name == "table" and "wf-table" in prize_container.get("class", []) else None
+        prize_container
+        if prize_container.name == "table" and "wf-table" in prize_container.get_attribute_list("class")
+        else None
     ) or prize_container.find("table", class_="wf-table"):
         return prizes_parser(prizes_table)
 
@@ -442,7 +444,7 @@ def prizes_parser(prizes_table: Tag) -> list[dict[str, str | dict[str, str]]]:
     """
     prizes = []
 
-    for row in prizes_table.find("tbody").find_all("tr")[:3]:
+    for row in as_tag(prizes_table.find("tbody")).find_all("tr")[:3]:
         prize: dict = {}
         row_data = row.find_all("td")
         prize["position"] = clean_string(row_data[0].get_text())
@@ -451,17 +453,21 @@ def prizes_parser(prizes_table: Tag) -> list[dict[str, str | dict[str, str]]]:
         if team_row_anchor := team_row.find_all("a"):
             prize["team"] = {
                 "name": (
-                    team_row.find("div", class_="standing-item-team-name").get_text().strip().split("\n")[0].strip()
+                    as_tag(team_row.find("div", class_="standing-item-team-name"))
+                    .get_text()
+                    .strip()
+                    .split("\n")[0]
+                    .strip()
                 ),
-                "id": team_row_anchor[0]["href"].split("/")[2],
-                "country": clean_string(team_row.find("div", class_="ge-text-light").get_text()),
-                "img": get_image_url(team_row.find("img")["src"]),
+                "id": get_href(team_row_anchor[0]["href"]).split("/")[2],
+                "country": clean_string(as_tag(team_row.find("div", class_="ge-text-light")).get_text()),
+                "img": get_image_url(as_tag(team_row.find("img"))["src"]),
             }
         prizes.append(prize)
     return prizes
 
 
-def match_parser(day_matches: Tag, date: str) -> list[dict[str, str | list[str]]]:
+def match_parser(day_matches: Tag, date: str) -> list[dict[str, object]]:
     """
     Parse match data
     :param day_matches: The HTML
@@ -470,7 +476,7 @@ def match_parser(day_matches: Tag, date: str) -> list[dict[str, str | list[str]]
     """
     matches = []
     for match_data in day_matches.find_all("a", class_="match-item"):
-        time = match_data.find("div", class_="match-item-time").get_text().strip()
+        time = as_tag(match_data.find("div", class_="match-item-time")).get_text().strip()
         match_timing: datetime | None = None
         date = date.lower().replace("yesterday", "").replace("today", "")
         if constants.TBD not in time.lower():
@@ -482,9 +488,9 @@ def match_parser(day_matches: Tag, date: str) -> list[dict[str, str | list[str]]
                 .replace(tzinfo=ZoneInfo(settings.TIMEZONE))
                 .astimezone(ZoneInfo("UTC"))
             )
-        match = {
+        match: dict[str, object] = {
             "id": get_href(match_data["href"]).split("/")[1],
-            "status": match_data.find("div", class_="ml-status").get_text().strip().lower(),
+            "status": as_tag(match_data.find("div", class_="ml-status")).get_text().strip().lower(),
         }
         if match_timing:
             match |= {
@@ -496,18 +502,20 @@ def match_parser(day_matches: Tag, date: str) -> list[dict[str, str | list[str]]
         team_data = []
         for team in match_data.find_all("div", class_="match-item-vs-team"):
             data = {
-                "name": clean_string(team.find("div", class_="match-item-vs-team-name").get_text()),
-                "region": get_class(team.find("span", class_="flag").get("class"), 1).replace("mod-", ""),
+                "name": clean_string(as_tag(team.find("div", class_="match-item-vs-team-name")).get_text()),
+                "region": get_class(as_tag(team.find("span", class_="flag")).get("class"), 1).replace("mod-", ""),
             }
-            score_data = clean_string(team.find("div", class_="match-item-vs-team-score").get_text())
+            score_data = clean_string(as_tag(team.find("div", class_="match-item-vs-team-score")).get_text())
             if score_data.isdigit():
                 data["score"] = int(score_data)
             team_data.append(data)
         match["teams"] = team_data
         if match["status"] not in (constants.MatchStatus.LIVE, constants.MatchStatus.TBD):
-            match["eta"] = clean_string(match_data.find("div", class_="ml-eta").get_text())
+            match["eta"] = clean_string(as_tag(match_data.find("div", class_="ml-eta")).get_text())
 
-        match_item_event = match_data.find("div", class_="match-item-event text-of").get_text().strip().split("\n")
+        match_item_event = (
+            as_tag(match_data.find("div", class_="match-item-event text-of")).get_text().strip().split("\n")
+        )
         match["round"] = clean_string(match_item_event[0])
         match["stage"] = clean_string(match_item_event[1])
         matches.append(match)
@@ -522,14 +530,14 @@ def parse_team_data(team_data: Tag) -> list[dict[str, str]]:
     """
     participants = []
     for team in team_data.find_all("div", class_="wf-card event-team"):
-        event_team_name = team.find("a", class_="event-team-name")
+        event_team_name = as_tag(team.find("a", class_="event-team-name"))
         name = clean_string(event_team_name.get_text())
         if name.lower() == constants.TBD:
             continue
         participant = {
             "name": name,
             "id": get_href(event_team_name["href"]).split("/")[2],
-            "img": get_image_url(team.find("img", class_="event-team-players-mask-team")["src"]),
+            "img": get_image_url(as_tag(team.find("img", class_="event-team-players-mask-team"))["src"]),
         }
 
         if seed_data := team.find_all("div", class_="wf-module-item"):
@@ -562,7 +570,7 @@ def parse_stage_pages(soup: BeautifulSoup, event_id: str) -> list[tuple[str, str
     return stages
 
 
-def parse_event_standings(data: Tag | None, stage: str | None = None) -> list[dict[str, str | int]]:
+def parse_event_standings(data: Tag | None, stage: str | None = None) -> list[dict[str, str | int | float]]:
     """
     Parse the group or Swiss tables of one event stage page
 
@@ -600,7 +608,7 @@ def parse_event_standings(data: Tag | None, stage: str | None = None) -> list[di
             return won - lost
         return clean_number_string(value)
 
-    def parse_row(row: Tag, group: str | None = None) -> dict[str, str | int] | None:
+    def parse_row(row: Tag, group: str | None = None) -> dict[str, str | int | float] | None:
         columns = row.find_all("td")
         img_tag = row.find("img")
         if not img_tag or not (img := img_tag.get("src")):
@@ -631,7 +639,7 @@ def parse_event_standings(data: Tag | None, stage: str | None = None) -> list[di
             logger.warning("Unexpected VLR standings row with %d stat columns; skipping", len(stats))
             return None
 
-        standing: dict[str, str | int] = {
+        standing: dict[str, str | int | float] = {
             "logo": get_image_url(img),
             "team": team,
             "country": country,

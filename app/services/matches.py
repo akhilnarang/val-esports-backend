@@ -20,6 +20,7 @@ from app.exceptions import ScrapingError
 from app.schemas.matches import PushCurrentMap, VideoScore
 from app.services import push
 from app.utils import (
+    as_tag,
     clean_number_string,
     clean_string,
     expand_url,
@@ -178,8 +179,8 @@ def get_event_data(soup: BeautifulSoup) -> dict:
     :param soup: The page
     :return: The parsed event data
     """
-    event_data = soup.find("div", class_="match-header-super")
-    event_link = event_data.find("a", class_="match-header-event")
+    event_data = as_tag(soup.find("div", class_="match-header-super"))
+    event_link = as_tag(event_data.find("a", class_="match-header-event"))
     event_date: datetime | None = None
     if (
         date_str := " ".join(
@@ -196,15 +197,15 @@ def get_event_data(soup: BeautifulSoup) -> dict:
         status = None
 
     if url := event_link.get("href"):
-        match_id = url.split("/")[2]
+        match_id = get_href(url).split("/")[2]
     else:
         match_id = ""
 
     ret = {
         "id": match_id,
-        "img": get_image_url(event_link.find("img")["src"]),
-        "series": event_link.find("div").find("div").get_text().strip(),
-        "stage": clean_string(event_link.find("div", class_="match-header-event-series").get_text()),
+        "img": get_image_url(as_tag(event_link.find("img"))["src"]),
+        "series": as_tag(as_tag(event_link.find("div")).find("div")).get_text().strip(),
+        "stage": clean_string(as_tag(event_link.find("div", class_="match-header-event-series")).get_text()),
         "date": event_date,
         "status": status,
     }
@@ -386,7 +387,7 @@ def get_map_data(data: ResultSet) -> tuple[list, int]:
 def parse_scoreboard(data: Tag, team_name_mapping: dict[str, str]) -> list:
     ret = []
     for player in data.find_all("tr"):
-        data = player.find("td", class_="mod-player")
+        data = as_tag(player.find("td", class_="mod-player"))
         stats = player.find_all("td", class_="mod-stat")
         team_name_short = clean_string(data.find_all("div", class_="ge-text-light")[-1].get_text())
         player_id = ""
@@ -396,23 +397,31 @@ def parse_scoreboard(data: Tag, team_name_mapping: dict[str, str]) -> list:
         ret.append(
             {
                 "id": player_id,
-                "name": clean_string(data.find("div", class_="text-of").get_text()),
+                "name": clean_string(as_tag(data.find("div", class_="text-of")).get_text()),
                 "team": team_name_mapping.get(team_name_short, team_name_short),
                 "agents": [
                     {"title": agent["title"], "img": get_image_url(agent["src"])}
-                    for agent in player.find("td", class_="mod-agents").find_all("img")
+                    for agent in as_tag(player.find("td", class_="mod-agents")).find_all("img")
                 ],
-                "rating": clean_number_string(stats[0].find("span", class_="side mod-side mod-both").get_text()),
-                "acs": clean_number_string(stats[1].find("span", class_="side mod-side mod-both").get_text()),
-                "kills": clean_number_string(stats[2].find("span", class_="side mod-side mod-both").get_text()),
-                "deaths": clean_number_string(stats[3].find("span", class_="side mod-both").get_text()),
-                "assists": clean_number_string(stats[4].find("span", class_="side mod-both").get_text()),
-                "kast": clean_number_string(stats[6].find("span", class_="side mod-both").get_text()),
-                "adr": clean_number_string(stats[7].find("span", class_="side mod-both").get_text()),
-                "headshot_percent": clean_number_string(stats[8].find("span", class_="side mod-both").get_text()),
-                "first_kills": clean_number_string(stats[9].find("span", class_="side mod-both").get_text()),
-                "first_deaths": clean_number_string(stats[10].find("span", class_="side mod-both").get_text().strip()),
-                "first_kills_diff": clean_number_string(stats[11].find("span", class_="mod-both").get_text().strip()),
+                "rating": clean_number_string(
+                    as_tag(stats[0].find("span", class_="side mod-side mod-both")).get_text()
+                ),
+                "acs": clean_number_string(as_tag(stats[1].find("span", class_="side mod-side mod-both")).get_text()),
+                "kills": clean_number_string(as_tag(stats[2].find("span", class_="side mod-side mod-both")).get_text()),
+                "deaths": clean_number_string(as_tag(stats[3].find("span", class_="side mod-both")).get_text()),
+                "assists": clean_number_string(as_tag(stats[4].find("span", class_="side mod-both")).get_text()),
+                "kast": clean_number_string(as_tag(stats[6].find("span", class_="side mod-both")).get_text()),
+                "adr": clean_number_string(as_tag(stats[7].find("span", class_="side mod-both")).get_text()),
+                "headshot_percent": clean_number_string(
+                    as_tag(stats[8].find("span", class_="side mod-both")).get_text()
+                ),
+                "first_kills": clean_number_string(as_tag(stats[9].find("span", class_="side mod-both")).get_text()),
+                "first_deaths": clean_number_string(
+                    as_tag(stats[10].find("span", class_="side mod-both")).get_text().strip()
+                ),
+                "first_kills_diff": clean_number_string(
+                    as_tag(stats[11].find("span", class_="mod-both")).get_text().strip()
+                ),
             }
         )
     return ret
@@ -422,7 +431,7 @@ def parse_overview_scoreboard(data: Tag, team_name_mapping: dict[str, str]) -> l
     """Parse VLR's div-based overview scoreboard layout."""
 
     def overall_stat(row: Tag, column: str) -> int | float:
-        if (cell := row.find(attrs={"data-col": column})) and (value := cell.select_one("span.side.mod-both")):
+        if (cell := row.find(None, {"data-col": column})) and (value := cell.select_one("span.side.mod-both")):
             return clean_number_string(value.get_text())
         return 0
 
@@ -435,11 +444,11 @@ def parse_overview_scoreboard(data: Tag, team_name_mapping: dict[str, str]) -> l
         if (player_link := player_data.find("a")) and (href := player_link.get("href")):
             player_id = get_href(href).split("/")[-2]
 
-        team_name_short = clean_string(player_data.select_one("div.ovw-player-tag").get_text())
+        team_name_short = clean_string(as_tag(player_data.select_one("div.ovw-player-tag")).get_text())
         ret.append(
             {
                 "id": player_id,
-                "name": clean_string(player_data.select_one("div.ovw-player-name").get_text()),
+                "name": clean_string(as_tag(player_data.select_one("div.ovw-player-name")).get_text()),
                 "team": team_name_mapping.get(team_name_short, team_name_short),
                 "agents": [
                     {"title": agent["title"], "img": get_image_url(agent["src"])}
@@ -461,7 +470,7 @@ def parse_overview_scoreboard(data: Tag, team_name_mapping: dict[str, str]) -> l
     return ret
 
 
-def get_previous_encounters_data(data: Tag) -> list[dict]:
+def get_previous_encounters_data(data: Tag | None) -> list[dict]:
     """
     :param data: Previous encounters data
     :return: List of match IDs
@@ -469,7 +478,7 @@ def get_previous_encounters_data(data: Tag) -> list[dict]:
     response = []
     if data:
         team_a, team_b = [
-            team.find("div").get_text().strip() for team in data.find_all("a", class_="match-h2h-header-team")
+            as_tag(team.find("div")).get_text().strip() for team in data.find_all("a", class_="match-h2h-header-team")
         ]
         for match_link in data.find_all("a", class_="wf-module-item mod-h2h"):
             match_obj = {
@@ -477,11 +486,11 @@ def get_previous_encounters_data(data: Tag) -> list[dict]:
                 "teams": [
                     {
                         "name": team_a,
-                        "score": match_link.find("span", class_="rf").get_text().strip(),
+                        "score": as_tag(match_link.find("span", class_="rf")).get_text().strip(),
                     },
                     {
                         "name": team_b,
-                        "score": match_link.find("span", class_="ra").get_text().strip(),
+                        "score": as_tag(match_link.find("span", class_="ra")).get_text().strip(),
                     },
                 ],
             }
@@ -489,7 +498,7 @@ def get_previous_encounters_data(data: Tag) -> list[dict]:
     return response
 
 
-async def match_list(redis_client: Redis) -> list[schemas.Match]:
+async def match_list(redis_client: Redis | None) -> list[schemas.Match]:
     """
     Function to parse a list of matches from the VLR.gg homepage
 
@@ -595,7 +604,7 @@ def _broadcast_map(
     )
 
 
-async def get_upcoming_matches(redis_client: Redis) -> list[schemas.Match]:
+async def get_upcoming_matches(redis_client: Redis | None) -> list[schemas.Match]:
     """
     Function get a list of upcoming matches from VLR
 
@@ -634,7 +643,7 @@ def count_result_cards(content: bytes) -> int:
     return sum(len(card.find_all("a", class_="wf-module-item")) for card in soup.find_all("div", class_="wf-card"))
 
 
-async def parse_results_page(content: bytes, redis_client: Redis) -> list[schemas.Match]:
+async def parse_results_page(content: bytes, redis_client: Redis | None) -> list[schemas.Match]:
     """Parse all completed-match cards from a single results page of HTML."""
     soup = BeautifulSoup(content, "lxml")
     return await parse_matches(
@@ -644,7 +653,7 @@ async def parse_results_page(content: bytes, redis_client: Redis) -> list[schema
     )
 
 
-async def get_completed_matches(redis_client: Redis, pages: int = 1) -> list[schemas.Match]:
+async def get_completed_matches(redis_client: Redis | None, pages: int = 1) -> list[schemas.Match]:
     """
     Function get a list of completed matches from VLR
 
@@ -674,7 +683,7 @@ async def get_completed_matches(redis_client: Redis, pages: int = 1) -> list[sch
 
 
 async def fetch_additional_completed_matches(
-    client, redis_client: Redis, pages: int, seen: set[str] | None = None
+    client, redis_client: Redis | None, pages: int, seen: set[str] | None = None
 ) -> list[schemas.Match]:
     """
     Fetch completed match results beyond page 1, preserving order (page 2, then 3, ...).
@@ -753,7 +762,7 @@ async def fetch_additional_completed_matches(
     return matches
 
 
-async def parse_matches(dates: ResultSet, match_data: ResultSet, client: Redis) -> list[schemas.Match]:
+async def parse_matches(dates: ResultSet, match_data: ResultSet, client: Redis | None) -> list[schemas.Match]:
     """
     Function to parse a list of matches
 
@@ -781,7 +790,7 @@ async def parse_matches(dates: ResultSet, match_data: ResultSet, client: Redis) 
         team_names = match_info.find_all("div", class_="text-of")
         team1_name = clean_string(team_names[0].get_text())
         team2_name = clean_string(team_names[1].get_text())
-        event_name = clean_string(match_info.find("div", class_="match-item-event").get_text().split("\n")[-1])
+        event_name = clean_string(as_tag(match_info.find("div", class_="match-item-event")).get_text().split("\n")[-1])
         all_team_keys.extend([simplify_name(team1_name), simplify_name(team2_name)])
         all_event_keys.append(simplify_name(event_name))
         parsed_entries.append((date, match_info, team1_name, team2_name, event_name))
@@ -828,7 +837,7 @@ async def parse_matches(dates: ResultSet, match_data: ResultSet, client: Redis) 
 
 
 async def _fallback_fetch_ids(
-    match_id: str, client: Redis, semaphore: asyncio.Semaphore
+    match_id: str, client: Redis | None, semaphore: asyncio.Semaphore
 ) -> tuple[str | None, str | None, str | None]:
     """Fetch team and event IDs via match_by_id, bounded by semaphore."""
     async with semaphore:
@@ -848,7 +857,7 @@ async def parse_match(
     team_id_map: dict[str, str | None],
     event_id_map: dict[str, str | None],
     semaphore: asyncio.Semaphore,
-    client: Redis,
+    client: Redis | None,
 ) -> schemas.Match | None:
     """
     Function to parse a given match, using pre-fetched ID maps.
@@ -866,9 +875,9 @@ async def parse_match(
     href = match_info.get("href")
     match_id = get_href(href).split("/")[1] if href else ""
     team_scores = match_info.find_all("div", class_="match-item-vs-team-score")
-    status = match_info.find("div", class_="ml-status").get_text().strip().lower()
+    status = as_tag(match_info.find("div", class_="ml-status")).get_text().strip().lower()
     parsed_date = clean_string(date.get_text().split("\n")[1])
-    time = clean_string(match_info.find("div", class_="match-item-time").get_text())
+    time = clean_string(as_tag(match_info.find("div", class_="match-item-time")).get_text())
     if time.lower() == constants.TBD:
         date_string = parsed_date
     else:
@@ -924,10 +933,10 @@ async def parse_match(
         team1=schemas.MatchTeam(name=team1_name, id=team1_id, score=score1),
         team2=schemas.MatchTeam(name=team2_name, id=team2_id, score=score2),
         status=status,
-        time=fix_datetime_tz(dateutil.parser.parse(date_string, ignoretz=True)),  # type: ignore
+        time=fix_datetime_tz(dateutil.parser.parse(date_string, ignoretz=True)),
         id=match_id,
         event=event_name,
-        series=clean_string(match_info.find("div", class_="match-item-event-series").get_text()),
+        series=clean_string(as_tag(match_info.find("div", class_="match-item-event-series")).get_text()),
         event_id=event_id,
     )
 

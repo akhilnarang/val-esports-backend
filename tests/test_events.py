@@ -219,7 +219,7 @@ async def test_event_brackets_follow_riot_layout(monkeypatch, make_database):
     # A Swiss section has decision-point origins only: no progression edge, still rendered.
     swiss = result.sections[0]
     assert all(
-        slot.source.kind == BracketSourceKind.SEED
+        slot.source is not None and slot.source.kind == BracketSourceKind.SEED
         for column in swiss.columns
         for cell in column.cells
         for match in cell.matches
@@ -227,6 +227,7 @@ async def test_event_brackets_follow_riot_layout(monkeypatch, make_database):
     )
     # A decision-point origin is a 1-based seed, not a progression edge.
     seed = swiss.columns[0].cells[0].matches[0].slots[0].source
+    assert seed is not None
     assert (seed.kind, seed.seed) == (BracketSourceKind.SEED, 2)
     playoffs = result.sections[1]
     assert [[cell.name for cell in column.cells] for column in playoffs.columns] == [
@@ -249,6 +250,8 @@ async def test_event_brackets_follow_riot_layout(monkeypatch, make_database):
         MatchStatus.COMPLETED,
     )
     sentinels, paper_rex = lower_final.slots
+    assert sentinels.team is not None and sentinels.source is not None
+    assert paper_rex.team is not None and paper_rex.source is not None
     assert (sentinels.team.name, sentinels.score, sentinels.winner) == ("Sentinels", 3, True)
     assert (sentinels.source.kind, sentinels.source.match_id, sentinels.source.result) == (
         BracketSourceKind.MATCH,
@@ -266,12 +269,17 @@ async def test_event_brackets_follow_riot_layout(monkeypatch, make_database):
     assert (sentinels.team.vlr_team_id, paper_rex.team.vlr_team_id) == ("2357", "624")
     # Riot pads some names; the display name is stripped.
     gen_g = linked.slots[1].team
+    assert gen_g is not None
     assert (gen_g.name, gen_g.vlr_team_id) == ("Gen.G", None)
     # A TBD slot has no team, score or winner, but still says which match winner it waits for.
     upcoming = playoffs.columns[3].cells[0].matches[0]
     assert (upcoming.id, upcoming.label, upcoming.status) == ("112019385324229039", "M16", MatchStatus.UPCOMING)
     assert all(slot.team is None and slot.score is None and slot.winner is None for slot in upcoming.slots)
-    assert [(slot.source.kind, slot.source.match_id, slot.source.result) for slot in upcoming.slots] == [
+    assert [
+        (slot.source.kind, slot.source.match_id, slot.source.result)
+        for slot in upcoming.slots
+        if slot.source is not None
+    ] == [
         (BracketSourceKind.MATCH, "112019385324229025", BracketSourceResult.WINNER),
         (BracketSourceKind.MATCH, "112019385324229033", BracketSourceResult.WINNER),
     ]
