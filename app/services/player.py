@@ -255,6 +255,15 @@ async def fetch_additional_player_matches(client, id: str, pages: int, seen: set
     return matches
 
 
+def _team_name(team: Tag) -> str:
+    """Read a team's name from a match-history card's team cell.
+
+    :param team: A ``m-item-team`` cell.
+    :return: The team name, or the cell's text (``TBD``) for a team VLR never named.
+    """
+    return utils.clean_string((team.find("span", class_="m-item-team-name") or team).get_text())
+
+
 def parse_player_match(match_data: Tag) -> dict:
     """
     Function to parse a single match-history card from a player's matches page on VLR.
@@ -279,10 +288,8 @@ def parse_player_match(match_data: Tag) -> dict:
         "id": utils.get_href(match_data["href"]).split("/")[1],
         "event": event,
         "stage": "".join(stage),
-        "team": utils.clean_string(utils.as_tag(teams[0].find("span", class_="m-item-team-name")).get_text()),
-        "opponent": utils.clean_string(utils.as_tag(teams[1].find("span", class_="m-item-team-name")).get_text())
-        if len(teams) > 1
-        else "",
+        "team": _team_name(teams[0]),
+        "opponent": _team_name(teams[1]) if len(teams) > 1 else "",
     }
     if score := match_data.find("div", class_="m-item-result"):
         response["score"] = utils.clean_string(score.get_text())
