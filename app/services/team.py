@@ -13,13 +13,14 @@ from app.exceptions import ScrapingError
 COMPLETED_PAGE_BATCH_SIZE = 5
 
 
-async def get_team_data(id: str, completed_pages: int = 1) -> schemas.Team:
+async def get_team_data(id: str, completed_pages: int | None = 1) -> schemas.Team:
     """
     Function get a team's data from VLR and return a parsed version
     :param id: The team's ID
     :param completed_pages: How many pages of COMPLETED matches to fetch (VLR serves 50 per page).
         Defaults to ``1`` (the first 50 completed matches, preserving the previous behaviour).
         A value ``<= 0`` fetches ALL pages, requesting more until a page returns no matches.
+        ``None`` fetches none, leaving ``completed`` empty, for callers that do not read it.
         Upcoming matches are always limited to a single page.
     :return: The parsed data
     """
@@ -30,10 +31,10 @@ async def get_team_data(id: str, completed_pages: int = 1) -> schemas.Team:
         return schemas.Team.model_validate_json(cached)
 
     async with get_http_client() as client:
-        response, upcoming_matches_response, completed_matches_response = await asyncio.gather(
+        response, upcoming_matches_response, *completed_responses = await asyncio.gather(
             client.get(constants.TEAM_URL.format(id)),
             client.get(constants.TEAM_UPCOMING_MATCHES_URL.format(id)),
-            client.get(constants.TEAM_COMPLETED_MATCHES_URL.format(id)),
+            *([] if completed_pages is None else [client.get(constants.TEAM_COMPLETED_MATCHES_URL.format(id))]),
         )
         if response.status_code != http.HTTPStatus.OK:
             raise ScrapingError(url=str(response.url), upstream_status=response.status_code)
@@ -43,14 +44,16 @@ async def get_team_data(id: str, completed_pages: int = 1) -> schemas.Team:
                 url=str(upcoming_matches_response.url), upstream_status=upcoming_matches_response.status_code
             )
 
-        if completed_matches_response.status_code != http.HTTPStatus.OK:
-            raise ScrapingError(
-                url=str(completed_matches_response.url), upstream_status=completed_matches_response.status_code
-            )
+        completed_match_list = []
+        for completed_matches_response in completed_responses:
+            if completed_matches_response.status_code != http.HTTPStatus.OK:
+                raise ScrapingError(
+                    url=str(completed_matches_response.url), upstream_status=completed_matches_response.status_code
+                )
+            completed_match_list = parse_completed_matches(completed_matches_response.content)
 
         # Page 1 has been fetched above; grab any additional pages while the client is open.
-        completed_match_list = parse_completed_matches(completed_matches_response.content)
-        if completed_match_list and completed_pages != 1:
+        if completed_match_list and completed_pages is not None and completed_pages != 1:
             seen: set[str] = {m["id"] for m in completed_match_list}
             # Clamp bounded mode; full-history mode cap is enforced inside the helper.
             effective_pages = (

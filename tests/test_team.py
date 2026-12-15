@@ -76,3 +76,17 @@ async def test_team_response_does_not_cache_partial_match_history(http_get):
         await team.get_team_data(TEAM_ID, completed_pages=2)
 
     cache_set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_team_without_history_skips_the_completed_matches_page(http_get):
+    # /ask reads results from its own store, so a team lookup for it must not load VLR's completed page.
+    with (
+        patch("app.services.team.cache.get", new=AsyncMock(return_value=None)),
+        patch("app.services.team.cache.set", new=AsyncMock()),
+        patch("httpx2.AsyncClient.get", side_effect=http_get(_team_pages())) as get,
+    ):
+        result = await team.get_team_data(TEAM_ID, completed_pages=None)
+
+    assert constants.TEAM_COMPLETED_MATCHES_URL.format(TEAM_ID) not in {call.args[0] for call in get.call_args_list}
+    assert (result.tag, result.completed, len(result.upcoming)) == ("PRX", [], 2)
