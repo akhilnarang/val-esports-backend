@@ -220,7 +220,7 @@ async def _search(category: str, term: str):
 
 async def _get_team(id: str):
     """Team info, current roster, and upcoming matches by id; completed results come from `team_record`."""
-    return (await team.get_team_data(id)).model_dump(mode="json", exclude={"completed"})
+    return (await team.get_team_data(id, completed_pages=None)).model_dump(mode="json", exclude={"completed"})
 
 
 async def _get_player(
