@@ -57,3 +57,18 @@ async def test_player_response_includes_identity_stats_history_and_cache(http_ge
     assert result.matches[0].opponent_roster_core
     assert cached_result == result
     get.assert_not_called()
+
+
+def test_history_card_with_an_unnamed_opponent_parses():
+    # VLR shows an opponent it never named as a bare "TBD" with no name span; this crashed the whole history.
+    card = b"""<a href="/449/imt-vs-tbd-clg-blitz-cup-2-tournament-r16" class="wf-card fc-flex m-item">
+  <div class="m-item-event text-of"><div class="text-of">CLG Blitz 2</div>R16</div>
+  <div class="m-item-team text-of"><span class="m-item-team-name">Immortals</span><span class="m-item-team-tag">IMT</span></div>
+  <div class="m-item-result mod-win fc-flex"><span>1</span><div>:</div><span>0</span></div>
+  <div class="m-item-team text-of mod-right"><span>TBD</span></div>
+  <div class="m-item-date"><div>2020/06/13</div> 2:30 am</div>
+</a>"""
+
+    (match,) = player.parse_player_matches(card)
+
+    assert (match["id"], match["team"], match["opponent"]) == ("449", "Immortals", "TBD")
