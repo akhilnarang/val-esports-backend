@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from app.constants import LLMApiFormat
 
 
 def _parse_string_list(value: object, setting: str) -> list[str]:
@@ -71,10 +73,14 @@ class Settings(BaseSettings):
     LLM_API_KEY: str | None = None
     LLM_BASE_URL: str | None = None
     LLM_MODEL: str = "gpt-5.4"
-    LLM_REASONING_EFFORT: str | None = "low"
+    # Wire format the /ask model speaks: OpenAI Responses or Chat Completions.
+    LLM_API_FORMAT: LLMApiFormat = LLMApiFormat.RESPONSES
+    LLM_REASONING_EFFORT: Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None = "low"
     LLM_DEBUG: bool = False
     LLM_MAX_STEPS: int = 10
     LLM_MAX_TOOL_CALLS: int = 12
+    # Of those, how many may load a live page for one question.
+    LLM_MAX_LIVE_TOOL_CALLS: int = 4
     LLM_RATE_LIMIT_ENABLED: bool = False
     LLM_RATE_LIMIT: int = 5
     LLM_RATE_LIMIT_WINDOW: int = 60
@@ -86,6 +92,16 @@ class Settings(BaseSettings):
     SUMMARY_TIMEOUT_SECONDS: float = 45.0
 
     model_config = SettingsConfigDict(env_file=".env")
+
+    @field_validator("LLM_REASONING_EFFORT", mode="before")
+    @classmethod
+    def parse_reasoning_effort(cls, value: object) -> object:
+        """Read an empty ``LLM_REASONING_EFFORT`` as unset, so a model without reasoning can be configured.
+
+        :param value: The environment value.
+        :return: None for an empty value, otherwise the value.
+        """
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("EXTENSIONS", mode="before")
     @classmethod

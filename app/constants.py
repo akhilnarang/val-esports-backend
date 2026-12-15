@@ -87,6 +87,13 @@ VIDEO_MAX_LEAD_ROUNDS = 3  # rounds the tracker may lead the rounds VLR shows on
 DEAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "Unregistered", "ExpiredToken"})
 
 
+class LLMApiFormat(StrEnum):
+    """Wire format the /ask model speaks."""
+
+    RESPONSES = "responses"
+    CHAT = "chat"  # Chat Completions, for providers without the Responses API
+
+
 class IdMapKind(StrEnum):
     TEAM = "team"
     EVENT = "event"

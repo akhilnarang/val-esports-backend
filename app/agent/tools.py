@@ -1,62 +1,226 @@
-"""LLM tool registry: thin wrappers over the scraper services.
+"""LLM tool registry: completed results from the match ledger, the rest from the live scraper services.
 
-Each `_<tool>` coroutine returns JSON-serializable data (lists/dicts plus the
-occasional `TruncatedResult`). `build_tools` exposes the OpenAI Responses-API
-tool schemas and a name -> coroutine dispatch map.
+Each `_<tool>` coroutine returns JSON-serializable data (lists/dicts plus Pydantic
+models); `toolset` exposes them to the model.
 """
 
+import re
+from collections import Counter
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import date
 
-from app import constants
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import cache, constants, schemas
 from app.agent.filters import filter_matches, guard_rows
-from app.services import events, matches, news, player, rankings, search, standings, team
+from app.core import connections
+from app.exceptions import ServiceUnavailableError
+from app.services import (
+    events,
+    ledger_store,
+    matches,
+    news,
+    player,
+    riot,
+    search,
+    standings,
+    team,
+    team_rankings,
+)
 
 _MATCH_FILTERS = ["opponent", "event", "stage", "date_from", "date_to", "limit", "roster_core", "opponent_roster_core"]
+MAX_TEAM_CANDIDATES = 8
+MAX_LISTED_SERIES = 50
+MAX_RECORD_EVENTS = 20
+MAX_EVENT_SERIES = 80
+MAX_RANKED_TEAMS = 50
+MAX_SCHEDULED_MATCHES = 40
+MAX_EVENT_UPCOMING = 30
+MAX_ARTICLE_CHARS = 6000
+MAX_LIST_PAGES = 3
+# A player's match history pages one call may load, about 600 matches; enough for a full career.
+MAX_HISTORY_PAGES = 12
+HISTORY_PAGE_SIZE = 50
+# Tools that load a live page; a question may call these only LLM_MAX_LIVE_TOOL_CALLS times.
+LIVE_TOOLS = frozenset(
+    {
+        "get_team",
+        "search",
+        "get_player",
+        "player_tenure",
+        "get_standings",
+        "get_news",
+        "get_events",
+        "get_matches",
+        "match_players",
+        "get_event",
+        "get_schedule",
+    }
+)
 
 
-def _win_loss(score: str) -> str | None:
-    """Classify an 'a:b' score from the subject's perspective: 'won', 'lost', or None."""
-    try:
-        a, b = (int(x) for x in score.replace(" ", "").split(":")[:2])
-    except ValueError, AttributeError:
-        return None
-    return "won" if a > b else "lost" if a < b else None
+class Tally(BaseModel):
+    """Series or maps played, split by outcome; `unscored` holds forfeits and draws."""
+
+    played: int
+    won: int
+    lost: int
+    unscored: int = 0
+
+
+class MapTally(Tally):
+    """A team's record on one map."""
+
+    map: str
+
+
+class EventTally(Tally):
+    """A team's series record in one event."""
+
+    event: str
+
+
+class TeamRecord(BaseModel):
+    """A team's record over every selected series, with the newest of them listed."""
+
+    series: Tally
+    # Every event the series came from, so a name matching several events is visible.
+    events: list[EventTally]
+    maps: list[MapTally]
+    matches: list[ledger_store.TeamSeries]
+    matches_listed: int
+
+
+class EventMatches(BaseModel):
+    """Series of the events a name matched; `truncated` when more exist than are listed."""
+
+    matches: list[ledger_store.EventSeries]
+    truncated: bool
+
+
+@asynccontextmanager
+async def _ledger_session() -> AsyncIterator[AsyncSession]:
+    """Open a session for one tool call's reads, so none is held across a model turn.
+
+    :return: Session closed when the tool call ends.
+    :raises ServiceUnavailableError: If the database is not running.
+    """
+    sessions = connections.subscription_sessions
+    if sessions is None:
+        raise ServiceUnavailableError("Database is unavailable")
+    async with sessions() as session:
+        yield session
+
+
+def _tally(rows: Sequence[ledger_store.TeamSeries] | Sequence[ledger_store.TeamMap]) -> Tally:
+    """Count results from the team's side.
+
+    :param rows: Series or maps, each with the team's and the opponent's score.
+    :return: Played, won, lost, and unscored counts.
+    """
+    won = sum(
+        1 for row in rows if row.score is not None and row.opponent_score is not None and row.score > row.opponent_score
+    )
+    lost = sum(
+        1 for row in rows if row.score is not None and row.opponent_score is not None and row.score < row.opponent_score
+    )
+    return Tally(played=len(rows), won=won, lost=lost, unscored=len(rows) - won - lost)
+
+
+async def _find_team(name: str):
+    """Resolve a team name or tag to the teams it may mean, the likeliest first."""
+    if not name.strip():
+        return []
+    async with _ledger_session() as session:
+        return [asdict(row) for row in await ledger_store.find_teams(session, name.strip(), MAX_TEAM_CANDIDATES)]
+
+
+async def _team_record(
+    team_id: str,
+    opponent_id: str | None = None,
+    event: str | None = None,
+    stage: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 10,
+) -> TeamRecord | dict:
+    """Count a team's completed series and maps over every match the filters select, and list the newest."""
+    # Models fill an unused optional argument with "", which must mean "no filter".
+    criteria = ledger_store.SeriesFilter(
+        opponent_id=(opponent_id or "").strip() or None,
+        event=(event or "").strip() or None,
+        stage=(stage or "").strip() or None,
+        date_from=date.fromisoformat(date_from) if date_from else None,
+        date_to=date.fromisoformat(date_to) if date_to else None,
+    )
+    async with _ledger_session() as session:
+        # A name or tag passed as an id would otherwise read as "never played".
+        wanted = [team_id, *([criteria.opponent_id] if criteria.opponent_id else [])]
+        if unknown := sorted(set(wanted) - await ledger_store.known_teams(session, wanted)):
+            return {"error": f"unknown team id {', '.join(unknown)}; resolve team names with find_team"}
+        series = await ledger_store.team_series(session, team_id, criteria)
+        maps = await ledger_store.team_maps(session, team_id, criteria)
+    listed = series[: max(0, min(limit, MAX_LISTED_SERIES))]
+    return TeamRecord(
+        series=_tally(series),
+        events=[
+            EventTally(event=name, **_tally([row for row in series if row.event == name]).model_dump())
+            for name, _ in Counter(row.event for row in series).most_common(MAX_RECORD_EVENTS)
+        ],
+        maps=[
+            MapTally(map=name, **_tally([row for row in maps if row.name == name]).model_dump())
+            for name, _ in Counter(row.name for row in maps).most_common()
+        ],
+        matches=listed,
+        matches_listed=len(listed),
+    )
+
+
+async def _event_matches(event: str, stage: str | None = None) -> EventMatches:
+    """List the completed series of the events whose name holds the given words, newest first."""
+    if not event.strip():
+        return EventMatches(matches=[], truncated=False)
+    async with _ledger_session() as session:
+        rows = await ledger_store.event_series(session, event, (stage or "").strip() or None, MAX_EVENT_SERIES + 1)
+    return EventMatches(matches=rows[:MAX_EVENT_SERIES], truncated=len(rows) > MAX_EVENT_SERIES)
+
+
+async def _get_rankings(region: str | None = None, team_id: str | None = None, limit: int = 10):
+    """The app's team rating list, or one team's place on it."""
+    async with _ledger_session() as session:
+        if team_id:
+            profile = await team_rankings.team_profile(session, team_id)
+            return profile.model_dump(mode="json", exclude={"recent"})
+        ranking = await team_rankings.rank_teams(
+            session, schemas.RankingQuery(region=region or None, limit=max(1, min(limit, MAX_RANKED_TEAMS)))
+        )
+    return [
+        {
+            "rank": item.rank,
+            "overall_rank": item.overall_rank,
+            "team": item.team.name,
+            "team_id": item.team.id,
+            "region": item.region,
+            "rating": item.elo,
+            "series_won": item.matches.wins,
+            "series_lost": item.matches.losses,
+            "last_played_on": item.last_played_on,
+        }
+        for item in ranking.teams
+    ]
 
 
 async def _search(category: str, term: str):
-    """Resolve a team/player/event name to vlr.gg search results."""
+    """Resolve a player, event, or team name to search results."""
     return [r.model_dump(mode="json") for r in await search.get_data(constants.SearchCategory(category), term)]
 
 
-async def _get_team(
-    id: str,
-    completed_pages: int = 1,
-    opponent=None,
-    event=None,
-    stage=None,
-    date_from=None,
-    date_to=None,
-    limit=None,
-    roster_core=None,
-    opponent_roster_core=None,
-):
-    """Team info, roster, and upcoming/completed matches by id, with the completed list filtered and size-guarded."""
-    data = (await team.get_team_data(id, completed_pages=completed_pages)).model_dump(mode="json")
-    data["completed"] = guard_rows(
-        filter_matches(
-            data.get("completed", []),
-            opponent=opponent,
-            event=event,
-            stage=stage,
-            date_from=date_from,
-            date_to=date_to,
-            limit=limit,
-            roster_core=roster_core,
-            opponent_roster_core=opponent_roster_core,
-        ),
-        _MATCH_FILTERS,
-    )
-    return data
+async def _get_team(id: str):
+    """Team info, current roster, and upcoming matches by id; completed results come from `team_record`."""
+    return (await team.get_team_data(id)).model_dump(mode="json", exclude={"completed"})
 
 
 async def _get_player(
@@ -72,7 +236,8 @@ async def _get_player(
     opponent_roster_core=None,
 ):
     """Player info, per-agent stats, teams, and match history by id, with the match list filtered and size-guarded."""
-    data = (await player.get_player_data(id, match_pages=match_pages)).model_dump(mode="json")
+    pages = MAX_HISTORY_PAGES if match_pages <= 0 else min(match_pages, MAX_HISTORY_PAGES)
+    data = (await player.get_player_data(id, match_pages=pages)).model_dump(mode="json")
     data["matches"] = guard_rows(
         filter_matches(
             data.get("matches", []),
@@ -90,209 +255,206 @@ async def _get_player(
     return data
 
 
-async def _count_team_matches(id: str, stage=None, event=None, opponent=None, result=None, roster_core=None):
-    """Count a team's full completed-match history (optionally filtered, incl. by roster core).
-
-    Returns {played, won, lost, other}. `other` holds matches whose score can't be classified
-    (forfeits, walkovers, empty scores), so `played == won + lost + other` always holds.
-    """
-    data = (await team.get_team_data(id, completed_pages=0)).model_dump(mode="json")
-    rows = filter_matches(
-        data.get("completed", []), opponent=opponent, event=event, stage=stage, roster_core=roster_core
-    )
-    played = won = lost = other = 0
-    for m in rows:
-        wl = _win_loss(m.get("score", ""))
-        if result and wl != result:
-            continue
-        played += 1
-        if wl == "won":
-            won += 1
-        elif wl == "lost":
-            lost += 1
-        else:
-            other += 1
-    return {"played": played, "won": won, "lost": lost, "other": other}
-
-
 async def _player_tenure(player_id: str, team_name: str):
     """Derive a player's tenure on a team (first/last match date + span) from full match history."""
-    data = (await player.get_player_data(player_id, match_pages=0)).model_dump(mode="json")
-    rows = [m for m in data.get("matches", []) if team_name.lower() in (m.get("team", "") or "").lower()]
+    data = (await player.get_player_data(player_id, match_pages=MAX_HISTORY_PAGES)).model_dump(mode="json")
+    history = data.get("matches", [])
+    # A history that filled every page may go back further than was loaded.
+    partial = {"history_truncated": True} if len(history) >= MAX_HISTORY_PAGES * HISTORY_PAGE_SIZE else {}
+    rows = [m for m in history if team_name.lower() in (m.get("team", "") or "").lower()]
     if not rows:
-        return {"found": False, "team": team_name}
+        return {"found": False, "team": team_name, **partial}
     dates = sorted(str(m.get("date", ""))[:10] for m in rows if m.get("date"))
     first, last = dates[0], dates[-1]
     span = (date.fromisoformat(last) - date.fromisoformat(first)).days
-    return {"found": True, "team": team_name, "first": first, "last": last, "span_days": span, "matches": len(rows)}
-
-
-async def _get_rankings():
-    """Current vlr.gg team rankings across regions."""
-    return [r.model_dump(mode="json") for r in await rankings.ranking_list()]
+    return {
+        "found": True,
+        "team": team_name,
+        "first": first,
+        "last": last,
+        "span_days": span,
+        "matches": len(rows),
+        **partial,
+    }
 
 
 async def _get_standings(year: int):
     """VCT standings for a given year."""
+    if cached := await cache.get(f"standings_{year}"):
+        return schemas.Standings.model_validate_json(cached).model_dump(mode="json")
     return (await standings.standings_list(year)).model_dump(mode="json")
 
 
-async def _get_news(pages: int = 1):
-    """Latest Valorant esports news headlines."""
-    return [n.model_dump(mode="json") for n in await news.news_list(pages=pages)]
+async def _get_news(pages: int = 1, article_id: str | None = None):
+    """Latest Valorant esports news headlines, or the text of one article."""
+    if article_id:
+        article = await news.news_by_id(article_id)
+        # the article text carries placeholders for its links and media; put the link text back, drop the media
+        text = re.sub(r"\{\{link_(\d+)\}\}", lambda found: article.links[int(found[1])]["text"], article.content)
+        text = re.sub(r"\{(image|video)_\d+\}", "", text)
+        return {
+            **article.model_dump(mode="json", include={"id", "title", "date", "author"}),
+            "content": text[:MAX_ARTICLE_CHARS],
+            "truncated": len(text) > MAX_ARTICLE_CHARS,
+        }
+    if pages <= 1 and (cached := await cache.get("news")):
+        return [n.model_dump(mode="json") for n in schemas.NewsListAdapter.validate_json(cached)]
+    return [n.model_dump(mode="json") for n in await news.news_list(pages=max(1, min(pages, MAX_LIST_PAGES)))]
+
+
+async def _match_details(match_id: str, rounds: bool = False):
+    """A completed series' map scores, plus each map's rounds where round data is stored."""
+    async with _ledger_session() as session:
+        found = await ledger_store.series_maps(session, match_id)
+        if found is None:
+            return {"found": False, "match_id": match_id}
+        series, maps = found
+        extra = (await riot.match_extra(session, match_id)).maps if rounds else []
+    names = {"team1": series.team_a, "team2": series.team_b}
+    return {
+        **asdict(series),
+        "maps": [
+            {"number": m.number, "map": m.name, "team_a_score": m.team_a_score, "team_b_score": m.team_b_score}
+            for m in maps
+        ],
+        "rounds_by_map": [
+            {
+                "number": game.map_number,
+                "map": game.map,
+                "players": [
+                    {"name": p.name, "team": names[p.team], "kills": p.kills, "deaths": p.deaths, "assists": p.assists}
+                    for p in game.players
+                ],
+                "rounds": [
+                    {
+                        "number": r.number,
+                        "winner": names[r.winner],
+                        "winner_side": r.winner_role,
+                        "result": r.result,
+                        "ceremony": r.ceremony,
+                        "plant_site": r.plant_site,
+                    }
+                    for r in game.rounds
+                ],
+            }
+            for game in extra
+        ],
+        **({"rounds_stored": bool(extra)} if rounds else {}),
+    }
+
+
+async def _match_players(redis_client, match_id: str):
+    """One match's per-map player stat lines, agents, map veto, and streams; also the live score of a running match."""
+    data = await matches.cached_match_by_id(match_id, redis_client)
+    return {
+        "teams": [{"name": side.name, "tag": side.tag, "score": side.score} for side in data.teams],
+        "event": data.event.model_dump(mode="json", include={"series", "stage", "date", "patch", "status"}),
+        "veto": [{"team": step.team, "action": step.action, "map": step.map} for step in data.veto],
+        "streams": [stream.model_dump(mode="json") for stream in data.videos.streams],
+        "maps": [
+            {
+                "number": played.number,
+                "map": played.map,
+                "live": played.live,
+                "winner": played.winner,
+                "scores": {side.name: side.score for side in played.teams},
+                "players": [
+                    {
+                        **member.model_dump(exclude={"id", "agents"}),
+                        "agents": [agent.title for agent in member.agents],
+                    }
+                    for member in played.members
+                ],
+            }
+            for played in data.data
+        ],
+    }
+
+
+async def _get_event(redis_client, id: str):
+    """An event's dates, location, prize pool, placements with prize money, teams, standings, and unplayed matches."""
+    event = await events.get_event_by_id(id, redis_client)
+    unplayed = [match for match in event.matches if match.status != constants.MatchStatus.COMPLETED]
+    return {
+        **event.model_dump(mode="json", include={"id", "title", "subtitle", "dates", "prize", "location", "status"}),
+        "placements": [
+            {"position": prize.position, "prize": prize.prize, "team": prize.team.name if prize.team else None}
+            for prize in event.prizes
+        ],
+        "teams": [entrant.name for entrant in event.teams],
+        "standings": [row.model_dump(mode="json", exclude={"logo"}) for row in event.standings],
+        "unplayed_matches": [
+            match.model_dump(mode="json", exclude={"status_label"}) for match in unplayed[:MAX_EVENT_UPCOMING]
+        ],
+        "unplayed_matches_truncated": len(unplayed) > MAX_EVENT_UPCOMING,
+    }
+
+
+async def _get_schedule(
+    redis_client, status: str | None = None, team: str | None = None, event: str | None = None, limit: int = 20
+):
+    """Live and upcoming matches across every team, soonest first, optionally narrowed."""
+    listed = await _listed_matches(redis_client) or await matches.get_upcoming_matches(redis_client)
+    wanted = {
+        "live": constants.LIVE_STATUSES,
+        "upcoming": {constants.MatchStatus.UPCOMING.value, constants.MatchStatus.TBD.value},
+    }.get(status or "", constants.LIVE_STATUSES | {constants.MatchStatus.UPCOMING.value, constants.MatchStatus.TBD})
+    rows = [
+        match
+        for match in listed
+        if match.status in wanted
+        and (not team or team.lower() in f"{match.team1.name} {match.team2.name}".lower())
+        and (not event or event.lower() in f"{match.event} {match.series}".lower())
+    ]
+    shown = rows[: max(1, min(limit, MAX_SCHEDULED_MATCHES))]
+    return {
+        "matches": [match.model_dump(mode="json", exclude={"status_label"}) for match in shown],
+        "truncated": len(rows) > len(shown),
+    }
+
+
+async def _predict_match(team_a_id: str, team_b_id: str):
+    """Win probabilities for a series and for a single map between two teams, with their head-to-head totals."""
+    async with _ledger_session() as session:
+        predicted = await team_rankings.predict(session, team_a_id, team_b_id)
+    return {
+        "as_of": predicted.as_of.isoformat(),
+        "team_a": predicted.team_a.model_dump(mode="json", include={"id", "name", "elo", "map_elo", "last_played_on"}),
+        "team_b": predicted.team_b.model_dump(mode="json", include={"id", "name", "elo", "map_elo", "last_played_on"}),
+        "series_win_probability": {
+            "team_a": round(predicted.match.team_a, 3),
+            "team_b": round(predicted.match.team_b, 3),
+        },
+        "map_win_probability": {"team_a": round(predicted.map.team_a, 3), "team_b": round(predicted.map.team_b, 3)},
+        "head_to_head": predicted.head_to_head.model_dump(mode="json"),
+    }
+
+
+async def _listed_matches(redis_client) -> list[schemas.Match] | None:
+    """Read the match list the cron keeps cached: live, upcoming, and recently completed matches.
+
+    :param redis_client: Request Redis client, or None without Redis.
+    :return: The cached list, or None when there is none.
+    """
+    cached = await cache.get("matches", client=redis_client)
+    return schemas.MatchListAdapter.validate_json(cached) if cached else None
 
 
 async def _get_events(redis_client, pages: int = 1):
     """Valorant events (upcoming/ongoing/completed); Redis-gated."""
-    return [e.model_dump(mode="json") for e in await events.get_events(redis_client, pages=pages)]
+    if pages <= 1 and (cached := await cache.get("events", client=redis_client)):
+        return [e.model_dump(mode="json") for e in schemas.EventListAdapter.validate_json(cached)]
+    return [
+        e.model_dump(mode="json")
+        for e in await events.get_events(redis_client, pages=max(1, min(pages, MAX_LIST_PAGES)))
+    ]
 
 
 async def _get_matches(redis_client, pages: int = 1):
     """Recently completed matches across all teams; Redis-gated."""
-    return [m.model_dump(mode="json") for m in await matches.get_completed_matches(redis_client, pages=pages)]
-
-
-def _match_filter_props() -> dict:
-    """Shared JSON-schema properties for the match filter args on get_team/get_player."""
-    return {
-        "opponent": {"type": "string", "description": "Filter matches by opponent name (substring)."},
-        "event": {"type": "string", "description": "Filter by event name (substring)."},
-        "stage": {"type": "string", "description": "Filter by stage (substring, e.g. 'GF')."},
-        "date_from": {"type": "string", "description": "ISO date lower bound (YYYY-MM-DD)."},
-        "date_to": {"type": "string", "description": "ISO date upper bound (YYYY-MM-DD)."},
-        "limit": {"type": "integer", "description": "Max matches to return after filtering."},
-        "roster_core": {
-            "type": "string",
-            "description": "Filter by this team/player's roster-core tag (e.g. '#ACM'); the tag changes when the core changes.",
-        },
-        "opponent_roster_core": {
-            "type": "string",
-            "description": "Filter by the opponent's roster-core tag (e.g. '#YAJ').",
-        },
-    }
-
-
-def build_tools(redis_client):
-    """Build the tool registry for the LLM.
-
-    Returns ``(schemas, dispatch)``: the OpenAI Responses-API tool schemas
-    (``{type, name, description, parameters}``) and a name -> coroutine dispatch
-    map. The Redis-gated tools (``get_events``, ``get_matches``) are included only
-    when a ``redis_client`` is provided.
-    """
-    schemas = [
-        {
-            "type": "function",
-            "name": "search",
-            "description": "Search vlr.gg for a team, player, or event by name; returns id, name, category. Use first to resolve names.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "category": {"type": "string", "enum": ["teams", "players", "events"]},
-                    "term": {"type": "string"},
-                },
-                "required": ["category", "term"],
-            },
-        },
-        {
-            "type": "function",
-            "name": "get_team",
-            "description": "Team info, roster, upcoming + completed matches by team id. Each match includes a 'roster_core' (this team's roster-core tag, e.g. '#ACM') and 'opponent_roster_core' — the tag changes when a lineup's core changes, so it identifies which roster played. Returns ~50 recent completed by default; pass completed_pages=0 for full history. Use the filters to fetch a slice instead of everything.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "completed_pages": {"type": "integer", "description": "1=recent (default), 0=all history."},
-                    **_match_filter_props(),
-                },
-                "required": ["id"],
-            },
-        },
-        {
-            "type": "function",
-            "name": "get_player",
-            "description": "Player info, per-agent stats, teams, and match history (date, event, stage, team, opponent, score, roster_core, opponent_roster_core) by player id. 'roster_core' is the roster-core tag (e.g. '#ACM') of the player's team that match. ~50 recent matches by default; match_pages=0 for full history. Use filters for a slice.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "match_pages": {"type": "integer", "description": "1=recent (default), 0=all history."},
-                    **_match_filter_props(),
-                },
-                "required": ["id"],
-            },
-        },
-        {
-            "type": "function",
-            "name": "count_team_matches",
-            "description": "Server-side count of a team's completed matches over FULL history, optionally filtered by stage/event/opponent/result/roster_core. Returns {played, won, lost, other} where 'other' is unclassifiable scores (forfeits/walkovers) so played == won+lost+other. Pass a 'roster_core' tag (e.g. '#ACM') to count a specific roster's record. Prefer this over fetching and counting raw matches.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "stage": {"type": "string"},
-                    "event": {"type": "string"},
-                    "opponent": {"type": "string"},
-                    "result": {"type": "string", "enum": ["won", "lost"]},
-                    "roster_core": {"type": "string", "description": "Roster-core tag to count, e.g. '#ACM'."},
-                },
-                "required": ["id"],
-            },
-        },
-        {
-            "type": "function",
-            "name": "player_tenure",
-            "description": "Compute how long a player was on a team from match history (full): first/last match date and span in days. Returns {found, first, last, span_days, matches}.",
-            "parameters": {
-                "type": "object",
-                "properties": {"player_id": {"type": "string"}, "team_name": {"type": "string"}},
-                "required": ["player_id", "team_name"],
-            },
-        },
-        {
-            "type": "function",
-            "name": "get_rankings",
-            "description": "Current vlr.gg team rankings across regions.",
-            "parameters": {"type": "object", "properties": {}},
-        },
-        {
-            "type": "function",
-            "name": "get_standings",
-            "description": "VCT standings for a given year.",
-            "parameters": {"type": "object", "properties": {"year": {"type": "integer"}}, "required": ["year"]},
-        },
-        {
-            "type": "function",
-            "name": "get_news",
-            "description": "Latest Valorant esports news. pages=1 default; use pages>1 for older news.",
-            "parameters": {"type": "object", "properties": {"pages": {"type": "integer"}}},
-        },
+    if pages <= 1 and (listed := await _listed_matches(redis_client)):
+        return [m.model_dump(mode="json") for m in listed if m.status == constants.MatchStatus.COMPLETED]
+    return [
+        m.model_dump(mode="json")
+        for m in await matches.get_completed_matches(redis_client, pages=max(1, min(pages, MAX_LIST_PAGES)))
     ]
-    dispatch = {
-        "search": _search,
-        "get_team": _get_team,
-        "get_player": _get_player,
-        "count_team_matches": _count_team_matches,
-        "player_tenure": _player_tenure,
-        "get_rankings": _get_rankings,
-        "get_standings": _get_standings,
-        "get_news": _get_news,
-    }
-    if redis_client is not None:
-        schemas += [
-            {
-                "type": "function",
-                "name": "get_events",
-                "description": "List Valorant events (upcoming/ongoing/completed). pages=1 default.",
-                "parameters": {"type": "object", "properties": {"pages": {"type": "integer"}}},
-            },
-            {
-                "type": "function",
-                "name": "get_matches",
-                "description": "Recently completed matches across all teams. pages=1 default.",
-                "parameters": {"type": "object", "properties": {"pages": {"type": "integer"}}},
-            },
-        ]
-        dispatch["get_events"] = lambda **kw: _get_events(redis_client, **kw)
-        dispatch["get_matches"] = lambda **kw: _get_matches(redis_client, **kw)
-    return schemas, dispatch
