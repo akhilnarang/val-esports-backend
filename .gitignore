@@ -15,3 +15,7 @@ backups/
 .s.PGSQL.*
 # Extensions live in their own repositories; see docs/extensions.md
 /ext/
+
+# /ask eval: local state of a page recording run
+tests/eval/.recording/
+!tests/eval/fixtures/pages/index.json

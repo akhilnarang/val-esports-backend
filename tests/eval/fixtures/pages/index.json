@@ -1,0 +1,387 @@
+{
+ "https://www.vlr.gg/754737": {
+  "file": "6a57b620a65d0935cbf2.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/799377": {
+  "file": "c042f76e81f99cdb1ddd.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/802118": {
+  "file": "256e9940c56ff65f4236.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/event/2766": {
+  "file": "8722330aeee0bb33d696.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/event/2766/valorant-champions-2026/group-stage": {
+  "file": "c52caa63f0d06969d162.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/event/3121": {
+  "file": "8fb866e40b9a4db187a3.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/event/matches/2766/?series_id=all": {
+  "file": "84cad2a14ca5764ea3ad.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/event/matches/3121/?series_id=all": {
+  "file": "e89f0fb0280ce78203db.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/events/?tier=all": {
+  "file": "7732c9f70eb632928ee1.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/events/?tier=all&page=2": {
+  "file": "e21dd47523793e3c1fbf.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/news": {
+  "file": "de182caacf516daa28d9.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/news?page=2": {
+  "file": "5e37fe23f06ab20aeac3.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/news?page=3": {
+  "file": "64f49943e09daadd4802.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/3017/?timespan=all": {
+  "file": "191aecd67523be2673b7.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/601/?timespan=all": {
+  "file": "eb8d145034143792128d.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/8480/?timespan=all": {
+  "file": "6509665aff3bc0fbb8d4.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/9780/?timespan=all": {
+  "file": "8108b11374bb51fd5037.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/9801/?timespan=all": {
+  "file": "2c71e0ac6f5f9f5a8c91.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/3017/?page=1": {
+  "file": "f91691365e93bcfb027b.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=1": {
+  "file": "330735ca8a8fb46646b9.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=10": {
+  "file": "1e39a1d7ab732c754932.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=11": {
+  "file": "29b104b6424e76495771.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=2": {
+  "file": "4544eb02ec152650bbde.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=3": {
+  "file": "83d9a40841c63b3fc44e.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=4": {
+  "file": "957276a4ef153bb089eb.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=5": {
+  "file": "ae43c1a2e4706fed1f7b.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=6": {
+  "file": "968b1756d0977cacf3f9.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=7": {
+  "file": "22942bc02578a83636a0.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=8": {
+  "file": "21f42a05a7377f01d610.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/601/?page=9": {
+  "file": "fd7d358ce70f7cd78525.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/8480/?page=1": {
+  "file": "efc3dedeee647be59617.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=1": {
+  "file": "ac3f688589b72a65ce27.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=2": {
+  "file": "abb09ce09babc54d06f8.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=3": {
+  "file": "6faeaa7aa092a565d3a2.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=4": {
+  "file": "59020b514eae6fbfa9d8.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=5": {
+  "file": "d619d015eb8bccafc15d.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9780/?page=6": {
+  "file": "7e182aa92b5dff55f27a.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/player/matches/9801/?page=1": {
+  "file": "f34339f049ad037e0849.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=aspas&type=players": {
+  "file": "5d33f267a232b072c62c.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=asuna&type=players": {
+  "file": "3073cfeb4072471b99ec.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=champions%202030&type=events": {
+  "file": "fdbdf2706279892d674c.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=f0rsaken&type=players": {
+  "file": "5633ca910be436628071.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=jamppi&type=players": {
+  "file": "dfb54ec5896210e8b4fa.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=nobody&type=players": {
+  "file": "9f261368802cb2a1c505.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=red%20bull%20home%20ground%202026&type=events": {
+  "file": "bc719f24a421037ad724.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=red%20bull%20home%20ground&type=events": {
+  "file": "291ec077d2b41245a55b.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=valorant%20champions%202026&type=events": {
+  "file": "974dc727151ee0f83b28.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=zzzz&type=players": {
+  "file": "a55995e844683ff2d53e.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/search?q=zzzznobody&type=players": {
+  "file": "edf8c9599aff7b95f400.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/120": {
+  "file": "d93198a5086ff66977ad.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/624": {
+  "file": "e595fa9ce9c7781d6e66.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/matches/120/?group=completed": {
+  "file": "3915ae4f1cdef16894e2.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/matches/120/?group=upcoming": {
+  "file": "0818173769c9d369cbd7.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/matches/624/?group=completed": {
+  "file": "8acc7eaabba6fa068571.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ },
+ "https://www.vlr.gg/team/matches/624/?group=upcoming": {
+  "file": "231a058628285ed679a4.html.gz",
+  "status": 200,
+  "headers": {
+   "content-type": "text/html; charset=UTF-8"
+  }
+ }
+}

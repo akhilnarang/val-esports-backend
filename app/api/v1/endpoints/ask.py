@@ -17,11 +17,8 @@ async def ask(
     redis_client: RedisDep,
     x_forwarded_for: Annotated[str | None, Header()] = None,
 ) -> AskResponse:
-    """Natural-language Q&A over vlr.gg data.
-
-    The rate-limit client IP comes from the X-Forwarded-For header (assumes a
-    trusted reverse proxy in production), falling back to the socket peer address.
-    """
+    """Natural-language Q&A over Valorant esports data."""
+    # X-Forwarded-For is trusted for the rate limit: production sits behind a reverse proxy.
     ip = client_ip(x_forwarded_for, request.client.host if request.client else None)
     await enforce_rate_limit(redis_client, ip)
     return await run_ask(body.query, redis_client=redis_client)
