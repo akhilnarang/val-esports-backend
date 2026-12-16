@@ -1,0 +1,207 @@
+"""Compile a small, validated presentation plan into native A2UI catalog messages."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic_ai import ModelRetry, RunContext
+
+from app import i18n
+from app.agent.guards import REJECTED_ANSWER, answer_problem
+from app.agent.stat_cards import comparison
+from app.agent.toolset import AskDeps
+from app.constants import AskKind, MatchStatus
+from app.schemas.agent import (
+    AskResponse,
+    CardComponent,
+    Component,
+    CreateSurface,
+    FollowUp,
+    GroupComponent,
+    Layout,
+    Prose,
+    UpdateComponents,
+)
+from app.schemas.ask_cards import Card, Event, HeadToHead, MatchPreview, Player, StandingsCard, Team
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["card"]
+    ref: str
+
+
+class Duo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["pair", "compare"]
+    left: str
+    right: str
+
+
+class Explanation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["prose"]
+
+
+class Suggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["roster", "schedule", "results", "stats"]
+    ref: str
+
+    def question(self, cards: dict[str, Card]) -> str | None:
+        """Build a neutral follow-up without copying model prose or internal handles.
+
+        :param cards: Evidence from this question.
+        :return: Localized question for a compatible card, otherwise None.
+        """
+        match self.kind, cards.get(self.ref):
+            case (("roster" | "schedule" | "results"), Team(team=team)):
+                name = team.name
+            case "schedule", Event(event=event):
+                name = event.name
+            case "stats", Player(player=player):
+                name = player.name
+            # A match that has not started has no stats to ask for.
+            case "stats", MatchPreview(status=MatchStatus.LIVE | MatchStatus.COMPLETED) as game:
+                name = f"{game.team1.name} vs {game.team2.name} ({game.event.name}, #{game.id})"
+            case _:
+                return None
+        return i18n.label("ask", f"follow_{self.kind}").format(name=name)
+
+
+class Draft(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    answer: Annotated[str, Field(min_length=1)]
+    answer_contains_spoilers: bool
+    kind: AskKind
+    items: list[Selection | Duo | Explanation] = Field(default_factory=list, max_length=7)
+    follow_ups: list[Suggestion] = Field(default_factory=list, max_length=2)
+
+    @field_validator("items", mode="before")
+    @classmethod
+    def _limit_items(cls, value: object) -> object:
+        return value[:7] if isinstance(value, list) else value
+
+    @field_validator("follow_ups", mode="before")
+    @classmethod
+    def _limit_questions(cls, value: object) -> object:
+        return [row for row in value if isinstance(row, (dict, Suggestion))][:2] if isinstance(value, list) else []
+
+
+def _identity(card: Card) -> tuple:
+    match card:
+        case MatchPreview():
+            return card.type, card.id
+        case Player():
+            return card.type, card.player.id
+        case Team():
+            return card.type, card.team.id
+        case Event():
+            return card.type, card.event.id
+        case _:
+            return card.type, card.model_dump_json()
+
+
+def _resolve(item: Selection | Duo, evidence: dict[str, Card]) -> list[Card]:
+    if isinstance(item, Selection):
+        return [evidence[item.ref]] if item.ref in evidence else []
+    left, right = evidence.get(item.left), evidence.get(item.right)
+    if not left or not right or _identity(left) == _identity(right):
+        return []
+    if item.kind == "pair":
+        return [left, right] if isinstance(left, (Team, Player)) and type(left) is type(right) else []
+    compared = comparison(left, right)
+    return [compared] if compared else []
+
+
+def plain_answer(ctx: RunContext[AskDeps], text: str) -> AskResponse:
+    """Apply the same checks when the provider ends with prose instead of a tool call.
+
+    :param ctx: Run context holding this question's evidence.
+    :param text: The model's final text.
+    :return: Text-only answer.
+    :raises ModelRetry: When the text is blank or needs a rewrite.
+    """
+    try:
+        draft = Draft(answer=text, answer_contains_spoilers=False, kind=AskKind.TEXT)
+    except ValidationError as exc:
+        raise ModelRetry("Use present with a valid answer or reply in plain text.") from exc
+    return present(ctx, draft)
+
+
+def present(ctx: RunContext[AskDeps], draft: Draft) -> AskResponse:
+    """Return the final answer. Use only available_cards handles from this run."""
+    retry = ctx.retry < ctx.max_retries
+    evidence = ctx.deps.evidence.cards
+    kind = draft.kind
+    answer = draft.answer
+    if problem := answer_problem(answer):
+        if retry:
+            raise ModelRetry(problem)
+        return AskResponse(answer=REJECTED_ANSWER)
+
+    data: dict[str, Card] = {}
+    components: list[Component] = []
+    children: list[str] = []
+    completed = {
+        card.id for card in evidence.values() if isinstance(card, MatchPreview) and card.status == MatchStatus.COMPLETED
+    }
+    seen = set()
+    for item in draft.items if kind != AskKind.TEXT else []:
+        if isinstance(item, Explanation):
+            if kind == AskKind.GENERATIVE and "prose" not in children:
+                children.append("prose")
+            continue
+        chosen = _resolve(item, evidence)
+        if any(
+            isinstance(card, MatchPreview) and card.id in completed and card.status != MatchStatus.COMPLETED
+            for card in chosen
+        ):
+            continue
+        if not chosen or (len(chosen) == 2 and kind != AskKind.GENERATIVE):
+            if retry:
+                raise ModelRetry(
+                    "Use available_cards handles only. Pair two players or teams in generative mode. "
+                    "Compare two individual player_stats in the same scope or two ranked teams."
+                )
+            continue
+        keys = [_identity(card) for card in chosen]
+        if seen.intersection(keys) or len(data) + len(chosen) > 6:
+            continue
+        seen.update(keys)
+        for card in chosen:
+            if isinstance(card, HeadToHead):
+                seen.update(_identity(game) for game in card.matches)
+        ids = []
+        for card in chosen:
+            ref = f"r{len(data) + 1}"
+            data[ref] = card
+            name = "Standings" if isinstance(card, StandingsCard) else type(card).__name__
+            component = CardComponent.model_validate({"id": f"card{len(data)}", "component": name, "ref": ref})
+            components.append(component)
+            ids.append(component.id)
+        if len(ids) > 1:
+            pair = GroupComponent(id=f"pair{len(data)}", component="Pair", children=ids)
+            components.append(pair)
+            children.append(pair.id)
+        else:
+            children.extend(ids)
+
+    spoiler = draft.answer_contains_spoilers or ctx.deps.evidence.contains_spoilers
+    components.append(Prose())
+    if "prose" not in children:
+        children.append("prose")
+    for question in dict.fromkeys(item.question(evidence) for item in draft.follow_ups):
+        if question and len(question) <= 250 and not answer_problem(question):
+            follow = FollowUp(id=f"follow{len(children)}", question=question)
+            components.append(follow)
+            children.append(follow.id)
+    if not data and len(children) == 1:
+        return AskResponse(answer=answer, answer_contains_spoilers=spoiler)
+    components.append(GroupComponent(id="root", component="Answer", children=children))
+    return AskResponse(
+        answer=answer,
+        kind=AskKind.STRUCTURED if kind == AskKind.TEXT else kind,
+        answer_contains_spoilers=spoiler,
+        data=data,
+        messages=[CreateSurface(), UpdateComponents(updateComponents=Layout(components=components))],
+    )
