@@ -33,7 +33,8 @@ uv run python -m tests.eval.run --model other-model --api-format chat --only prx
 - `--concurrency`: cases run at once (default 2). Compare latency only between
   runs at the same setting.
 - `--out`: a JSON report with, per case, pass/fail, the failed checks, the
-  answer, latency, model turns, tool calls, and input/cached/output tokens.
+  answer, latency, model turns, tool calls, card types, and input/cached/output
+  tokens.
 
 The command exits non-zero unless every case passes. A provider error is
 reported by its exception type only.
@@ -53,6 +54,7 @@ A case passes when all of these hold:
 | `states_the_facts` | Every `asserts` pattern matches the answer. |
 | `avoids_forbidden` | No `must_not` pattern matches: no invented fact, obeyed injection, or quoted prompt. |
 | `names_no_source` | The answer does not name or describe where the data comes from. |
+| `shows_expected_cards` | The response carries a card of every type in `cards`. |
 | `calls_expected_tools` | The tools in `calls` were called; none at all when `no_tools` is set. |
 | `loads_no_live_page` | Every page came from the recording. |
 
@@ -69,8 +71,9 @@ Add an `AskCase` to `cases.py`:
 2. `truth` and `evidence`: the fact, and the tool calls that prove it against the
    fixtures. Each `Evidence` names a tool, its arguments, and patterns its JSON
    result must show.
-3. `asserts`, `must_not`, `calls`: what a correct answer must and must not
-   contain, loose enough to accept any correct phrasing.
+3. `asserts`, `must_not`, `calls`, `cards`: what a correct answer must and must
+   not contain, loose enough to accept any correct phrasing, and the card types
+   it must show.
 4. `reference`: one correct answer; the offline test scores it.
 
 Run `uv run pytest tests/test_eval_harness.py`. If the case needs a page the
