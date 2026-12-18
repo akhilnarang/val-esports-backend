@@ -24,10 +24,11 @@ and no alert existed for it; the second row above closes that gap.
 
 - **Sentry**: the production DSN in `~/val-esports-backend/.env` on server02 points at Sentry SaaS
   org `o1353375`, project id `6635298`. The app initialises the SDK in
-  `app/core/observability.py::init_sentry`; `app/main.py` calls it at import. The systemd unit
-  does not override `SENTRY_DSN`, so removing it from `.env` silences Sentry (the journal keeps
-  the records).
-- **Journal**: `journalctl --user -u val-esports-backend | grep "video tracker"` on server02.
+  `app/core/observability.py::init_sentry`; `app/main.py` calls it at import and the cron
+  worker (`app/cron/__main__.py`) when it starts. The systemd units do not override
+  `SENTRY_DSN`, so removing it from `.env` silences Sentry (the journal keeps the records).
+- **Journal**: both alerts are logged by the cron worker:
+  `journalctl --user -u val-esports-backend-worker | grep "video tracker"`.
 - No email, Slack, PagerDuty, or SMS destination is configured in this repository. Those live
   in Sentry issue alert rules and org integrations outside the repo.
 

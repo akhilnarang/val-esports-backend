@@ -803,7 +803,7 @@ async def test_arq_worker_recovers_after_redis_disconnect():
     )
 
     with (
-        patch("app.cron.worker.create_worker", side_effect=[failed_worker, replacement_worker]) as create,
+        patch("arq.worker.create_worker", side_effect=[failed_worker, replacement_worker]) as create,
         patch("app.cron.worker._ARQ_RESTART_DELAY", 0),
     ):
         # With no job enabled there is nothing to run, and arq would refuse an empty worker.

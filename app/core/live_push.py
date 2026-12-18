@@ -22,10 +22,11 @@ async def start_live_push() -> None:
 
 
 async def stop_live_push() -> None:
-    """Close the APNs client when present.
+    """Close the APNs client and the Firebase app when present.
 
     :return: None.
     """
     if connections.apns_client is not None:
         await connections.apns_client.aclose()
         connections.apns_client = None
+    await fcm.close_app()

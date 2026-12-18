@@ -1,0 +1,28 @@
+[Unit]
+Description=Val Esports backend cron worker
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+Wants=postgres.service
+After=postgres.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/val-esports-backend
+# Runs the arq cron jobs, one process for however many web workers there are.
+# It loads the same .env as the web unit and exits cleanly when no job is enabled.
+# Like the web unit it runs the migrations first, so it never runs on a schema older
+# than its code, whichever unit starts first and however it is started.
+ExecStartPre=%h/val-esports-backend/.venv/bin/python -m app.db.migrations
+ExecStart=%h/val-esports-backend/.venv/bin/python -m app.cron
+# on-failure, not always: with no job enabled the worker exits 0 and must stay down.
+Restart=on-failure
+RestartSec=5s
+# Signal the worker alone, so it cancels its jobs itself; any child process left is killed after it.
+KillMode=mixed
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+UMask=0077
+
+[Install]
+WantedBy=default.target

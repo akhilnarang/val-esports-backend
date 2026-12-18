@@ -119,8 +119,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "x-api-key: $KEY" \
 ```
 
 (a valid key prints `200`; a rejected one prints `403`), then set `RIOT_WEB_API_KEY` in
-`~/val-esports-backend/.env` and restart the service. Removing `RIOT_WEB_API_KEY` disables
-the jobs and leaves every Riot-web field empty, and VLR responses are unaffected.
+`~/val-esports-backend/.env` and restart the web service and the cron worker. Removing
+`RIOT_WEB_API_KEY` disables the jobs and leaves every Riot-web field empty, and VLR
+responses are unaffected.
 
 ## Riot esports match archive
 
@@ -170,6 +171,15 @@ worker = create_worker({"cron_jobs": cron_jobs})
 
 Jobs are configured in `ArqWorker.start()` method. Requires Redis connection.
 
+The worker is its own process, `python -m app.cron` (`app/cron/__main__.py`), not part
+of the web process. It opens the same connections the web process does, runs the enabled
+jobs until SIGTERM or SIGINT, and exits at once when no job is enabled. Production runs
+it as `val-esports-backend-worker.service` (see [Deployment](architecture.md#deployment)).
+
+When arq stops, for example while Redis is down, the worker starts it again every few
+seconds. Jobs resume at their next scheduled time; the runs missed in between are not
+replayed.
+
 ## Monitoring
 
 - **Logs**: Each job logs start/completion
@@ -186,8 +196,8 @@ Jobs are configured in `ArqWorker.start()` method. Requires Redis connection.
 
 To run jobs locally:
 ```bash
-# Jobs run automatically with the FastAPI server
-uv run fastapi dev
+# The worker runs the jobs on their schedule, next to the FastAPI server
+uv run python -m app.cron
 ```
 
 To test jobs manually:

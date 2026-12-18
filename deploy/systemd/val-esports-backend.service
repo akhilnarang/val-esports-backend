@@ -10,13 +10,18 @@ Type=simple
 WorkingDirectory=%h/val-esports-backend
 # The app loads its own .env from the working directory (pydantic-settings).
 # Dependencies are synced by the installer/deploy script, never at startup.
-# One web worker also means one embedded arq instance during normal operation.
+# Neither process migrates. This unit runs the migrations before a start and before a
+# reload, and the worker unit before its start, so no code runs on a schema older than
+# itself. The command changes nothing at head, and two runs at once wait for each other.
+ExecStartPre=%h/val-esports-backend/.venv/bin/python -m app.db.migrations
 # Gunicorn's socket umask preserves Uvicorn's 0666 mode; directory access/ACLs
 # must restrict who can reach the socket. Other files retain UMask=0077 below.
 ExecStart=%h/val-esports-backend/.venv/bin/gunicorn app.main:app \
     --worker-class uvicorn_worker.UvicornWorker --workers 1 \
     --bind unix:%h/val-esports-backend/gunicorn.sock --umask 0o111 \
     --timeout 60 --graceful-timeout 60 --access-logfile -
+# A failed migration fails the reload before the HUP, so the old code keeps serving.
+ExecReload=%h/val-esports-backend/.venv/bin/python -m app.db.migrations
 # HUP: gunicorn starts a worker with the new code, then gracefully stops the old one; the socket stays open.
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
