@@ -1,4 +1,8 @@
-"""Run Alembic migrations during application startup."""
+"""Apply the Alembic migrations: ``python -m app.db.migrations``.
+
+The web process and the cron worker never migrate; whatever starts them runs this first.
+A run at head changes nothing, and two runs at once wait for each other.
+"""
 
 import asyncio
 
@@ -6,6 +10,8 @@ from alembic.config import Config
 
 from alembic import command
 from app import extensions
+from app.core.config import settings
+from app.core.observability import configure_logging, init_sentry
 
 
 async def upgrade_to_head(database_url: str) -> None:
@@ -38,3 +44,9 @@ async def upgrade_to_head(database_url: str) -> None:
             command.upgrade(config, "head")
 
     await asyncio.to_thread(upgrade)
+
+
+if __name__ == "__main__":
+    configure_logging()
+    init_sentry()
+    asyncio.run(upgrade_to_head(settings.DATABASE_URL))

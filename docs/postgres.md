@@ -37,7 +37,8 @@ Add `export PGHOST=~/val-esports-backend` to the shell profile so `psql`, `pg_du
 DATABASE_URL=postgresql+asyncpg:///vlrgg?host=/home/<user>/val-esports-backend
 ```
 
-Startup runs the Alembic migrations, so the app creates its own tables.
+The installer and both units run the Alembic migrations before the app starts, so the app
+creates its own tables.
 
 When Ubuntu moves to a new major version, the old binaries stay installed;
 upgrade the data directory with `pg_upgrade` and point the unit at the new
@@ -50,12 +51,12 @@ the copy would be lost and the copy needs empty tables. The copy runs in one
 transaction, so a failure leaves PostgreSQL empty and you can run it again.
 
 ```sh
-systemctl --user stop val-esports-backend
+systemctl --user stop val-esports-backend val-esports-backend-worker
 git pull && uv sync
 # add DATABASE_URL to .env (Server setup) first; the copy reads it too
 uv run python -m scripts.sqlite_to_postgres db.sqlite3   # prints each table's row count
 psql vlrgg   # run the contributor GRANTs below, now that the tables exist
-systemctl --user start val-esports-backend
+systemctl --user start val-esports-backend val-esports-backend-worker
 ```
 
 To roll back, stop the app, check out the previous release, delete the

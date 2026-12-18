@@ -4,15 +4,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core import connections
 from app.core.config import settings
-from app.db.migrations import upgrade_to_head
 
 
 async def start_database() -> None:
-    """Migrate the database and open the shared session factory.
+    """Open the shared session factory on a database that ``python -m app.db.migrations`` has migrated.
 
     :return: None.
     """
-    await upgrade_to_head(settings.DATABASE_URL)
     connections.database_engine = create_async_engine(settings.DATABASE_URL)
     connections.subscription_sessions = async_sessionmaker(connections.database_engine, expire_on_commit=False)
 

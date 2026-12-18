@@ -66,7 +66,7 @@ def do_run_migrations(connection: Connection) -> None:
         include_object=include_object,
     )
     with context.begin_transaction():
-        # Every web worker migrates at startup; the lock makes the others wait, then find the schema at head.
+        # Two runs at once, such as a deploy and a manual upgrade: the second waits, then finds the schema at head.
         connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('vlrgg-alembic'))"))
         context.run_migrations()
 

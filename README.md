@@ -48,8 +48,14 @@ uv sync
 ### Development
 
 ```bash
+# Apply the database migrations (first run, and after pulling new ones)
+uv run python -m app.db.migrations
+
 # Run development server with auto-reload
 uv run fastapi dev
+
+# Run the cron jobs, in a second terminal (only when a feature that has them is enabled)
+uv run python -m app.cron
 
 # Access API docs at http://localhost:8000/docs
 # Access API at http://localhost:8000/api/v1/
@@ -82,7 +88,8 @@ Environment variables (see `app/core/config.py`):
 - `LLM_API_KEY`: OpenAI-compatible model key; set, it lets the archive cron link a Riot game to its VLR map, and `LLM_BASE_URL`/`LLM_MODEL` select the endpoint and model. Unset, no model call is made and the archive stores games without links
 - `GOOGLE_APPLICATION_CREDENTIALS`: Path to Firebase credentials (for notifications)
 
-Startup applies the Alembic migrations automatically. Back up with
+`uv run python -m app.db.migrations` applies the Alembic migrations; in production the
+installer and both services run it before any code starts. Back up with
 `pg_dump -Fc vlrgg > backups/vlrgg-$(date -u +%Y%m%dT%H%M%SZ).dump`.
 See [docs/postgres.md](docs/postgres.md) for server setup, the SQLite cutover,
 and read-only access for contributors.
@@ -95,21 +102,28 @@ and read-only access for contributors.
 # Build image
 docker build -t val-esports-backend .
 
+# Apply the database migrations first
+docker run val-esports-backend /app/.venv/bin/python -m app.db.migrations
+
 # Run container
 docker run -p 8000:8000 val-esports-backend
+
+# Run the cron worker, as its own container of the same image
+docker run val-esports-backend /app/.venv/bin/python -m app.cron
 ```
 
 ### Production
 
 ```bash
-# First install: sync dependencies, install and start the systemd user service
+# First install: sync dependencies, install and start the systemd user services
 ./scripts/install-systemd-user.sh
 
-# Later deploys: pull and restart; purge the app cache first if a cached schema changed
+# Later deploys: pull, reload the web service and restart the cron worker;
+# purge the app cache first if a cached schema changed
 ./scripts/deploy.sh
 ```
 
-See [Architecture: Deployment](docs/architecture.md#deployment) for how the service runs.
+See [Architecture: Deployment](docs/architecture.md#deployment) for how the services run.
 
 ## Contributing
 

@@ -2,7 +2,7 @@
 
 The scraper keys both Redis hashes (`team`, `event`) by simplified name and
 keeps writing them; this copies what they hold today. Rerun at any time: rows
-are upserted. Run where the app runs, after startup has applied migrations.
+are upserted. Run where the app runs, after `python -m app.db.migrations`.
 
 Usage (from the repo root): uv run python -m scripts.backfill_id_map
 """

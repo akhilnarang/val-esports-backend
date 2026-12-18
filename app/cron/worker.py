@@ -1,14 +1,14 @@
 import asyncio
 import logging
 from asyncio import Task
+from copy import copy
 from typing import Any
 
+import arq.worker
 from arq import cron
-from arq.worker import create_worker
 
 from app import extensions
 from app.core.config import settings
-from app.services.fcm import close_app
 
 logger = logging.getLogger(__name__)
 _ARQ_RESTART_DELAY = 5
@@ -90,7 +90,11 @@ class ArqWorker:
         :return: None.
         """
         while True:
-            worker = create_worker({"cron_jobs": cron_jobs}, **kwargs)
+            # Sentry replaces arq.worker.create_worker when it starts, after this module is imported, so
+            # the function is looked up here. Its version wraps each job's coroutine in place: the worker
+            # gets copies, or every restart would wrap the same jobs again until a job overflows the stack.
+            # A copy also starts at its next slot instead of replaying the slots missed while arq was down.
+            worker = arq.worker.create_worker({"cron_jobs": [copy(job) for job in cron_jobs]}, **kwargs)
             try:
                 await worker.async_run()
             except asyncio.CancelledError:
@@ -107,14 +111,13 @@ class ArqWorker:
             await asyncio.sleep(_ARQ_RESTART_DELAY)
 
     async def stop(self) -> None:
-        """Cancel the worker and close its Firebase app.
+        """Cancel the worker.
 
         :return: None.
         """
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
-        await close_app()
 
 
 arq_worker = ArqWorker()

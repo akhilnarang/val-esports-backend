@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy: pull the latest, install the unit/dependencies, and restart the service.
+# Deploy: pull the latest, install the units/dependencies, reload the web service, and restart the cron worker.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)

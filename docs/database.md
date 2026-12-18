@@ -11,10 +11,15 @@ the video push falls back to when Redis is cold.
 - `DATABASE_URL` (default `postgresql+asyncpg:///vlrgg`) names the database.
   Server setup, the SQLite cutover, backups, and contributor access are in
   [postgres.md](postgres.md).
-- `app/db/lifecycle.py` runs the Alembic migrations to head on startup, then
-  opens the shared session factory (`subscription_sessions`). Migrations take an
-  advisory lock, so workers that start together wait for each other. They live
-  in `alembic/versions/`; every schema change needs one.
+- `python -m app.db.migrations` runs the Alembic migrations to head. The web
+  process and the cron worker never migrate: production runs the command in the
+  installer and before each service starts (see
+  [Deployment](architecture.md#deployment)), and in development it is run by
+  hand. Migrations take an advisory lock, so two runs wait for each other, and a
+  run at head changes nothing. They live in `alembic/versions/`; every schema
+  change needs one.
+- `app/db/lifecycle.py` opens the shared session factory (`subscription_sessions`)
+  in each process.
 - JSON payloads use PostgreSQL `JSONB` with `none_as_null=True`, so a cleared
   column is SQL `NULL`, not JSON `null`.
 
@@ -147,6 +152,6 @@ How it behaves:
 A deploy that changes the schema of a Redis-cached model must purge the
 application cache by hand, because cached payloads are validated strictly on
 read (see [caching.md](caching.md#cache-invalidation) and
-[AGENTS.md: Caching](../AGENTS.md#caching)). The database is migrated automatically at
-startup, so a migration must keep an existing database upgradable: add columns
+[AGENTS.md: Caching](../AGENTS.md#caching)). The database is migrated automatically on
+deploy, so a migration must keep an existing database upgradable: add columns
 nullable or with a server default.

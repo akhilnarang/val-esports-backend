@@ -1,31 +1,22 @@
-import logging
 import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-import httpx2
-import redis.asyncio as redis
 import sentry_sdk
-from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app import constants, exceptions, extensions, i18n
+from app import exceptions, extensions, i18n
 from app.api import deps
 from app.api.v1.api import router
 from app.api.v1.endpoints.internal import router as internal_router
 from app.api.v1.endpoints.video import router as video_router
 from app.api.v2.api import router as api_v2_router
-from app.core import connections
 from app.core.config import settings
-from app.core.live_push import start_live_push, stop_live_push
+from app.core.lifecycle import open_connections
 from app.core.observability import configure_logging, init_sentry
-from app.cron import arq_worker
-from app.db.lifecycle import start_database, stop_database
 from app.services import insights
 from app.web.media import router as media_router
-
-logger = logging.getLogger(__name__)
 
 configure_logging()
 init_sentry()
@@ -33,51 +24,12 @@ init_sentry()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator:
-    logger.info("Creating shared HTTP client")
-    connections.http_client = httpx2.AsyncClient(
-        transport=connections.build_transport(),
-        timeout=constants.REQUEST_TIMEOUT,
-        headers={},
-        event_hooks={"request": [connections.rotate_user_agent]},
-    )
-    try:
-        await start_database()
-        if settings.ENABLE_LIVE_PUSH:
-            await start_live_push()
-        if settings.needs_redis:
-            logger.info("Connecting to redis")
-            connections.redis_pool = redis.ConnectionPool(
-                host=settings.REDIS_HOST,
-                password=settings.REDIS_PASSWORD,
-                port=settings.REDIS_PORT,
-            )
-        if settings.needs_worker:
-            logger.info("Starting arq worker")
-            await arq_worker.start(
-                handle_signals=False,
-                redis_settings=RedisSettings(
-                    host=settings.REDIS_HOST,
-                    port=settings.REDIS_PORT,
-                    password=settings.REDIS_PASSWORD,
-                ),
-            )
-        yield
-    finally:
+    async with open_connections():
         try:
-            # Generations outliving their requests use Redis and the database, which close below.
-            await insights.stop_generations()
-            if settings.needs_worker:
-                logger.info("Stopping arq worker")
-                await arq_worker.stop()
+            yield
         finally:
-            if connections.redis_pool:
-                logger.info("Closing redis connection pool")
-                await connections.redis_pool.aclose()
-        await stop_live_push()
-        await stop_database()
-        logger.info("Closing shared HTTP client")
-        await connections.http_client.aclose()
-        connections.http_client = None
+            # Generations outliving their requests use Redis and the database, which close after this.
+            await insights.stop_generations()
 
 
 app = FastAPI(

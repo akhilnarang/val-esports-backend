@@ -36,6 +36,7 @@ The VLR.gg scraper is built as a FastAPI application that provides a REST API fo
 ### Cron (`app/cron/`)
 - **Background Jobs**: Periodic data updates using arq
 - **Scheduling**: `worker.py` schedules `jobs.py`, `legacy_fcm.py`, and `live_push.py`
+- **Process**: `python -m app.cron` runs the worker on its own, apart from the web process
 - **Redis Queue**: Job queuing and execution
 
 ## Data Flow
@@ -106,20 +107,40 @@ Dynamic model creation and configuration.
 
 ## Deployment
 
-Production runs as a systemd user service (`deploy/systemd/val-esports-backend.service`),
-installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh`. A
-`Dockerfile` is also available.
+Production runs as two systemd user services, installed by
+`scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh`. A `Dockerfile`
+is also available.
 
-- The service runs Gunicorn with the `uvicorn_worker.UvicornWorker` adapter on
-  `gunicorn.sock`. It uses one web worker because each web process also starts arq
-  when caching is enabled.
+- The web service (`deploy/systemd/val-esports-backend.service`) runs Gunicorn with the
+  `uvicorn_worker.UvicornWorker` adapter and one web worker on `gunicorn.sock`.
+- The cron worker (`deploy/systemd/val-esports-backend-worker.service`) runs
+  `python -m app.cron`: the arq jobs in one process of their own, so the number of web
+  workers never changes how many schedulers run. It exits cleanly when no cron job is
+  enabled.
+- Crons and requests share state only through Redis and PostgreSQL. Each process opens
+  its own HTTP client, database pool, Redis pool, and APNs and Firebase clients
+  (`app/core/lifecycle.py`). The web process needs the push clients too: tracker score
+  pushes and instant starts are sent from requests.
+- Neither process migrates the database. `python -m app.db.migrations` changes nothing
+  at head and waits for another run in progress, so it runs wherever code could
+  otherwise start on a schema older than itself: in the installer before any service is
+  touched, in the web unit before a start (`ExecStartPre`) and before a reload (the
+  first `ExecReload`), and in the worker unit before a start. A migration that fails
+  during a deploy stops it in the installer, with the old web process and the old
+  worker still running. One that fails at boot keeps that unit down. Either failure
+  is reported to Sentry.
+- A deploy reloads the web service (Gunicorn starts a worker with the new code, then
+  gracefully stops the old one) and restarts the cron worker. The restart cancels the
+  jobs that are running. arq gives a cron job one try, so a cancelled run is not
+  repeated; the job runs again at its next scheduled time.
 - Gunicorn replaces a worker that stops heartbeating for 60 seconds; this is not a
   maximum duration for an async request. Graceful shutdown has a 60-second Gunicorn
   deadline inside systemd's 90-second stop deadline.
-- The app loads configuration from `.env`. The installer syncs locked production
-  dependencies (`--no-dev`), installs and reloads the unit, enables it, and restarts
-  it. Startup uses `.venv/bin/gunicorn` directly, without syncing dependencies.
-  Deploys reinstall the unit so server-command changes take effect.
+- The app loads configuration from `.env`. The installer syncs the locked
+  dependencies, development group included, migrates, installs and enables both units,
+  reloads the web service, and restarts the worker. Both start from the venv's
+  executables directly, without syncing dependencies. A changed web unit restarts the
+  web service instead of reloading it, so server-command changes take effect.
 - A deploy that changes the schema of a cached model must purge the application cache
   by hand before the service reloads; cached payloads are validated strictly on read,
   so an old-schema entry raises until it expires. `ci.yml` fails on such a change as a
@@ -135,8 +156,8 @@ installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh
   containing directory's permissions or ACLs. Other files are created owner-only
   (`UMask=0077`). Proxy-header trust is unchanged, so verify Nginx can connect before
   changing socket permissions or trusting forwarded headers from all peers.
-- The embedded arq supervisor reconnects after Redis restarts without recycling the
-  web worker. Worker sizing and supervising arq separately remain open decisions.
+- The arq supervisor (`app/cron/worker.py`) reconnects after Redis restarts without
+  restarting the worker process. The number of web workers remains an open decision.
 - GitHub Actions runs the offline tests (`ci.yml`), scheduled live parser checks
   (`parser-health.yml`), and builds the Docker image to
   `ghcr.io/akhilnarang/vlrgg-scraper` (`build-docker-image.yml`). The systemd deploy
@@ -144,7 +165,8 @@ installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh
 
 ## Development Workflow
 
-1. **Local Development**: `uv run fastapi dev` with auto-reload
+1. **Local Development**: `uv run python -m app.db.migrations`, then `uv run fastapi dev`
+   with auto-reload; `uv run python -m app.cron` in a second terminal runs the cron jobs
 2. **Testing**: see [testing.md](testing.md)
 3. **Linting**: `uv run ruff check` and `uv run ty check`
 4. **Documentation**: Auto-generated OpenAPI docs
