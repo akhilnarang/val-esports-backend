@@ -388,6 +388,15 @@ async def _match_left_to_video(client: Redis, video: VideoScore | None) -> str |
     return delivered.match_id if delivered.video.same_score(video) else None
 
 
+def _code_pair(codes: str) -> list[str]:
+    """Normalize a tracker codes string to an order- and case-insensitive pair.
+
+    :param codes: Team codes as the tracker sent them, comma-separated.
+    :return: The casefolded codes, sorted.
+    """
+    return sorted(code.strip().casefold() for code in codes.split(","))
+
+
 async def record_video_codes(client: Redis, codes: str, match_id: str | None) -> None:
     """Record the tracker's codes request and whether its codes resolved to a VLR match.
 
@@ -408,7 +417,8 @@ async def record_video_codes(client: Redis, codes: str, match_id: str | None) ->
     if data := await client.get(constants.VIDEO_UNRESOLVED_KEY):
         try:
             current = json.loads(data)
-            if current["codes"] == codes:
+            # Map sides swap the score bar's order, and OCR casing varies; the pair is the same broadcast.
+            if _code_pair(current["codes"]) == _code_pair(codes):
                 since = int(current["since"])
         except KeyError, TypeError, ValueError:
             # A corrupt mark must not hide a fresh failure; restart the streak at this request.
@@ -440,7 +450,7 @@ async def _report_video_unresolved(client: Redis) -> None:
         return
     now = int(time.time())
     if now - since >= constants.VIDEO_UNRESOLVED_ALERT_SECONDS and await client.set(
-        constants.VIDEO_UNRESOLVED_ALERTED_KEY,
+        constants.VIDEO_UNRESOLVED_ALERTED_KEY.format(since),
         1,
         nx=True,
         ex=constants.VIDEO_UNRESOLVED_ALERT_INTERVAL,
