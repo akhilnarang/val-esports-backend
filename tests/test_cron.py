@@ -332,7 +332,7 @@ async def test_live_push_cron_applies_video_score_only_to_resolved_match(monkeyp
     # The tracker asked context for 456 but VLR has pushed it longer than a break between maps.
     assert len(alerts()) == 1 and "456" in alerts()[0]
 
-    # Further stalled runs inside the alert's hour stay throttled by the NX alert key.
+    # Further stalled runs stay throttled by the NX alert key.
     await run_cron(60)
     await run_cron(60)
     assert len(alerts()) == 1
@@ -355,16 +355,13 @@ async def test_live_push_cron_applies_video_score_only_to_resolved_match(monkeyp
         await run_cron(240)
     assert alerts() == []
 
-    # The same stall crosses the threshold once, holds for its hour, and re-arms after it.
+    # The same stall crosses the threshold once and stays reported once for the rest of the match.
     for _ in range(5):
         await run_cron(240)
     assert len(alerts()) == 1 and "789" in alerts()[0]
-    for _ in range(12):
+    for _ in range(30):
         await run_cron(240)
     assert len(alerts()) == 1
-    for _ in range(4):
-        await run_cron(240)
-    assert len(alerts()) == 2 and "789" in alerts()[1]
 
     # A tracker asking for codes no VLR match fits is a fault of its own once the wait is sustained.
     caplog.clear()
@@ -375,13 +372,22 @@ async def test_live_push_cron_applies_video_score_only_to_resolved_match(monkeyp
     await run_cron(60)
     assert len(alerts()) == 1 and "FLY,MIBR" in alerts()[0]
 
-    # The unresolved alert stays throttled inside its window.
-    await run_cron(60)
+    # The unresolved alert holds for the rest of the streak, well past an hour.
+    for _ in range(20):
+        await run_cron(240)
     assert len(alerts()) == 1
+
+    # A later streak, such as a rematch of the same teams, alerts again.
+    redis.values[constants.VIDEO_UNRESOLVED_KEY] = json.dumps(
+        {"codes": "FLY,MIBR", "since": clock[0] - constants.VIDEO_UNRESOLVED_ALERT_SECONDS - 60}
+    ).encode()
+    await run_cron(60)
+    assert len(alerts()) == 2 and "FLY,MIBR" in alerts()[1]
 
     # A tracker that stopped asking is systemd's to notice, so an old mark without liveness does not alert.
     redis.values.pop(constants.VIDEO_CODES_KEY)
-    redis.values.pop(constants.VIDEO_UNRESOLVED_ALERTED_KEY)
+    for key in [key for key in redis.values if key.startswith(constants.VIDEO_UNRESOLVED_ALERTED_KEY.format(""))]:
+        redis.values.pop(key)
     caplog.clear()
     await run_cron(60)
     assert alerts() == []
@@ -1562,6 +1568,12 @@ async def test_video_context_resolves_the_trackers_match(monkeypatch, tmp_path):
     assert response.status_code == 404
     unresolved = [call.args[1] for call in redis.set.await_args_list if call.args[0] == constants.VIDEO_UNRESOLVED_KEY]
     assert unresolved and json.loads(unresolved[-1])["codes"] == "ALP,Alpha"
+    # Swapped map sides or OCR casing keep the same streak, so one broadcast is reported once.
+    videos[constants.VIDEO_UNRESOLVED_KEY] = json.dumps({"codes": "ALP,Alpha", "since": 1000}).encode()
+    assert (await get_context("alpha,ALP")).status_code == 404
+    unresolved = [call.args[1] for call in redis.set.await_args_list if call.args[0] == constants.VIDEO_UNRESOLVED_KEY]
+    assert json.loads(unresolved[-1])["since"] == 1000
+    del videos[constants.VIDEO_UNRESOLVED_KEY]
     assert (await get_context("ALP,BET")).status_code == 200
     redis.delete.assert_awaited_with(constants.VIDEO_UNRESOLVED_KEY)
 

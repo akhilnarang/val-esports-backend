@@ -56,7 +56,7 @@ fetch-failure cleanup.
 
 `valesports:tracker:codes` (the team codes of the tracker's last context request, 180 seconds),
 `valesports:tracker:unresolved` (the codes no VLR match fits, and since when, 300 seconds) and
-the `valesports:tracker:fallback_alerted:*`/`valesports:tracker:unresolved_alerted` throttles are
+the `valesports:tracker:fallback_alerted:*`/`valesports:tracker:unresolved_alerted:*` throttles are
 diagnostics for the tracker alerts; each expires on its own, so purging them only restarts an
 alert clock. See [Broadcast tracker alerts](live-alerts.md).
 

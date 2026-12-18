@@ -13,8 +13,9 @@ systemd captures in the journal.
 | `video tracker is running but has not covered live match {id} for {n} minutes; VLR is pushing it` | `app/cron/live_push.py::_report_video_gap` | The tracker resolved a VLR match but its score has not been delivered for 25 minutes while VLR keeps pushing the match. |
 | `video tracker has asked for context for {n} minutes but its codes {codes} fit no VLR match` | `app/cron/live_push.py::_report_video_unresolved` | The tracker has asked `/api/v1/video/context?codes=...` every minute for 30 minutes and the scraper resolved none of the codes. |
 
-Both are rate-limited to one record per hour while the condition lasts, through the NX keys
-`valesports:tracker:fallback_alerted:{match_id}` and `valesports:tracker:unresolved_alerted`.
+Each is recorded once per match or unresolved streak (the NX key holds for a day, longer than any series),
+through `valesports:tracker:fallback_alerted:{match_id}` and `valesports:tracker:unresolved_alerted:{since}`.
+A streak continues while the tracker keeps asking for the same pair, in either order or case.
 The unresolved alert only fires while `valesports:tracker:codes` (a 180-second liveness key set
 on every codes request) exists: a tracker that stopped asking is systemd's to notice, not this
 alert's. On 2026-10-14..16 the tracker asked for 98–284 minutes straight with zero resolutions
